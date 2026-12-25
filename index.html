@@ -82,8 +82,9 @@
   #phaseBannerTitle{font-family:Cinzel,serif;font-weight:800;font-size:clamp(26px,6vw,48px);letter-spacing:.1em;color:#f0abfc;text-shadow:0 0 26px rgba(168,85,247,.9),0 4px 14px #000}
   #phaseBannerSub{font-weight:900;font-size:clamp(13px,2.6vw,17px);color:#fff;text-shadow:0 2px 10px #000;margin-top:6px}
   /* toast + dialogue */
-  #toast{position:absolute;top:19%;left:50%;transform:translate(-50%,-8px);background:rgba(24,12,48,.94);border:1px solid #ffd166;color:#fff;font-weight:900;font-size:16px;padding:10px 20px;border-radius:999px;opacity:0;transition:.3s;white-space:nowrap;max-width:92vw;text-overflow:ellipsis;overflow:hidden}
-  #toast.show{opacity:1;transform:translate(-50%,0)}
+  /* avisos temporales: toast() y lootNotice() comparten la pila lateral
+     #lootFeed (nunca un banner centrado); #toast queda oculto por compatibilidad */
+  #toast{display:none;pointer-events:none}
   #dialogue{position:absolute;left:50%;bottom:calc(118px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));transform:translateX(-50%);width:min(600px,94vw);background:linear-gradient(160deg,rgba(30,14,58,.94),rgba(30,14,58,.84));border:1px solid rgba(255,183,213,.6);border-radius:18px;padding:13px 16px;pointer-events:auto;cursor:pointer;box-shadow:0 14px 40px rgba(0,0,0,.45);display:flex;gap:13px;align-items:flex-start}
   #dialogue[data-who=ren]{border-color:rgba(94,234,212,.65)}
   #dialogue[data-who=sign]{border-color:rgba(217,164,65,.65)}
@@ -172,8 +173,11 @@
   /* mochila + avisos de botín */
   #btnBag{position:absolute;left:14px;top:calc(196px + env(safe-area-inset-top,0px));width:54px;height:54px;pointer-events:auto}
   #btnBag svg{width:26px;height:26px}
-  #lootFeed{position:absolute;left:78px;top:calc(196px + env(safe-area-inset-top,0px));display:flex;flex-direction:column;gap:6px;align-items:flex-start;pointer-events:none;max-width:min(340px,62vw)}
-  .lootMsg{background:rgba(24,12,48,.93);border:1px solid rgba(255,209,102,.65);border-radius:999px;padding:6px 13px;font-size:13px;font-weight:900;color:#ffe9a8;box-shadow:0 6px 18px rgba(0,0,0,.35);animation:lootIn .25s ease-out;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+  #lootFeed{position:absolute;left:78px;top:calc(196px + env(safe-area-inset-top,0px));display:flex;flex-direction:column;gap:5px;align-items:flex-start;pointer-events:none;max-width:min(330px,60vw);z-index:14}
+  .lootMsg{background:rgba(24,12,48,.78);border:1px solid rgba(255,209,102,.55);border-radius:999px;padding:5px 12px;font-size:13px;line-height:1.35;font-weight:900;color:#ffe9a8;box-shadow:0 6px 18px rgba(0,0,0,.3);animation:lootIn .22s ease-out;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;pointer-events:none;transition:opacity .3s ease,transform .3s ease}
+  .lootMsg.leaving{opacity:0;transform:translateX(-8px)}
+  .lootMsg.noticeToast{color:#fff;border-color:rgba(255,183,213,.6)}
+  .lootMsg.noticeImportant{border-width:2px;background:rgba(24,12,48,.88)}
   .lootMsg.raro{border-color:#38bdf8;color:#bae6fd}.lootMsg.epico{border-color:#c084fc;color:#e9d5ff}.lootMsg.legendario{border-color:#ffd166;color:#ffd166}
   @keyframes lootIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
   @media (prefers-reduced-motion:reduce){.lootMsg{animation:none}}
@@ -320,10 +324,9 @@
     .bigBtn{margin-top:10px;padding:12px 26px;font-size:16px;min-height:50px}
     .smallNote{margin-top:6px;font-size:11px}
     #bossBar{top:calc(204px + env(safe-area-inset-top,0px))}
-    #toast{font-size:13.5px;top:24%}
     #btnBag{left:10px;top:calc(172px + env(safe-area-inset-top,0px));width:50px;height:50px}
-    #lootFeed{left:68px;top:calc(172px + env(safe-area-inset-top,0px));max-width:calc(100vw - 80px)}
-    .lootMsg{font-size:12px;padding:5px 11px}
+    #lootFeed{left:calc(8px + env(safe-area-inset-left,0px));top:calc(128px + env(safe-area-inset-top,0px));max-width:62vw}
+    .lootMsg{font-size:12px;padding:4px 10px}
     .panelCard{padding:16px 15px}
     .statsGrid{grid-template-columns:repeat(2,1fr)}
     .equipGrid{grid-template-columns:1fr}
@@ -579,10 +582,10 @@
     #bossName{font-size:11.5px;letter-spacing:.08em}
     #bossTrack{height:9px;margin-top:4px}
     #bossPhase{font-size:11px;letter-spacing:.14em;margin-top:3px}
-    #phaseBanner{top:24%}
-    #phaseBannerTitle{font-size:25px}
-    #phaseBannerSub{font-size:13px}
-    #targetLabel{top:calc(208px + env(safe-area-inset-top,0px));bottom:auto;z-index:2;
+    #phaseBanner{top:30%;width:92vw;pointer-events:none;z-index:15}
+    #phaseBannerTitle{font-size:19px;letter-spacing:.04em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    #phaseBannerSub{font-size:12.5px;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    #targetLabel{top:calc(228px + env(safe-area-inset-top,0px));bottom:auto;z-index:2;
       min-width:138px;padding:4px 12px 6px;background:rgba(24,12,48,.72)}
     #targetName{font-size:11.5px}
     #combo{right:calc(12px + env(safe-area-inset-right,0px));
@@ -590,13 +593,14 @@
     #comboCount{font-size:32px}
     #comboLabel{font-size:11px;letter-spacing:.18em}
     #comboBarWrap{width:74px;height:6px;margin-top:6px}
-    #toast{top:calc(150px + env(safe-area-inset-top,0px));z-index:14;pointer-events:none;
-      font-size:13px;line-height:1.3;padding:7px 15px;border-radius:18px;max-width:84vw;
-      white-space:normal;text-align:center;background:rgba(24,12,48,.88)}
+    /* UNA pila lateral de avisos bajo el chip de misión: una línea por aviso,
+       semitransparente y sin bloquear toques; nunca sobre el personaje */
     #lootFeed{left:calc(8px + env(safe-area-inset-left,0px));
-      top:calc(130px + env(safe-area-inset-top,0px));z-index:3;max-width:48vw;gap:5px}
-    .lootMsg{font-size:12px;padding:5px 10px;background:rgba(24,12,48,.82)}
-    .lootMsg:nth-child(n+4){display:none}
+      top:calc(128px + env(safe-area-inset-top,0px));z-index:14;max-width:62vw;gap:4px}
+    .lootMsg{font-size:12px;padding:4px 10px;background:rgba(24,12,48,.72)}
+    .lootMsg.noticeImportant{background:rgba(24,12,48,.86)}
+    /* con barra de jefe a la derecha, la pila se estrecha para no pisarla */
+    #hud:has(#bossBar:not(.hidden)) #lootFeed{max-width:40vw}
 
     /* --- joystick discreto --- */
     #joyBase{left:calc(10px + env(safe-area-inset-left,0px));
@@ -787,10 +791,12 @@
     #bossBar{top:calc(6px + env(safe-area-inset-top,0px));left:50%;right:auto;
       transform:translateX(-50%);width:min(400px,44vw);text-align:center}
     #targetLabel{top:calc(52px + env(safe-area-inset-top,0px))}
-    #toast{top:calc(86px + env(safe-area-inset-top,0px));max-width:56vw}
+    #phaseBanner{top:19%}
+    #phaseBannerTitle{font-size:19px}
+    #phaseBannerSub{font-size:12px}
     #combo{top:calc(118px + env(safe-area-inset-top,0px))}
     #comboCount{font-size:30px}
-    #lootFeed{top:calc(132px + env(safe-area-inset-top,0px));max-width:34vw}
+    #lootFeed{top:calc(128px + env(safe-area-inset-top,0px));max-width:38vw}
     #joyBase{width:88px;height:88px;left:calc(12px + env(safe-area-inset-left,0px));
       bottom:calc(10px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)))}
     #joyKnob{width:40px;height:40px}
@@ -5285,11 +5291,18 @@ function updateBuffHUD(){
     });
     var cardBottom=Math.round(card.getBoundingClientRect().bottom);
     var questEl=document.getElementById('quest');
-    if(questEl)questEl.style.top=(cardBottom+6)+'px';
     var feedM=document.getElementById('lootFeed');
-    if(feedM)feedM.style.top=(cardBottom+40)+'px';
+    if(cardBottom>40){
+      if(questEl)questEl.style.top=(cardBottom+6)+'px';
+      if(feedM)feedM.style.top=(cardBottom+40)+'px';
+    }else{
+      if(questEl)questEl.style.top='';
+      if(feedM)feedM.style.top='';
+    }
   }else if(card){
-    var baseTop=Math.round(card.getBoundingClientRect().bottom)+10;
+    var cardRect=card.getBoundingClientRect();
+    var baseTop=Math.round(cardRect.bottom)+10;
+    if(cardRect.height<=0)html='';
     var step=66;
     ['btnBag','btnPause','btnQuests','btnSkills'].forEach(function(id,i){
       var el=document.getElementById(id);if(!el)return;
@@ -5531,17 +5544,182 @@ function setLineHTML(def,instId){
     '<br><span class="'+(shown>=2?'on':'off')+'">2 piezas: '+statsText(set.bonus2)+(shown>=2?' ✓ activo':'')+'</span>'+
     '<br><span class="'+(shown>=3?'on':'off')+'">3 piezas además: '+statsText(set.bonus3).replace(/\+/g,'+')+(shown>=3?' ✓ activo':'')+'</span>';
 }
-function lootNotice(text,rarity){
-  var feed=document.getElementById('lootFeed');if(!feed)return;
-  var el=document.createElement('div');
-  el.className='lootMsg'+(rarity?' '+rarity:'');el.textContent=text;
-  feed.appendChild(el);
-  while(feed.children.length>4)feed.removeChild(feed.firstChild);
-  setTimeout(function(){
-    el.style.transition='opacity .4s';el.style.opacity='0';
-    setTimeout(function(){if(el.parentNode)el.parentNode.removeChild(el);},420);
-  },3400);
+/* ===== Avisos temporales: UNA pila lateral (#lootFeed) para toast() y
+   lootNotice(). Una línea por aviso, semitransparente, sin bloquear toques,
+   máx. 3 visibles, repetidos agrupados (×N / suma de oro) y duración corta
+   capada en móvil aunque la llamada pida más. ===== */
+var noticeEntries=[];
+var NOTICE_MAX=3;
+function noticeMobile(){try{return isMobileUI();}catch(e){return false;}}
+/* en móvil fuera coletillas de teclado que inflan el aviso */
+function noticeShorten(text){
+  var s=String(text==null?'':text).replace(/\s+/g,' ').trim();
+  if(!noticeMobile())return s;
+  return s.replace(/\s*\(I para equipar\)/gi,'')
+    .replace(/\s*[·—-]\s*pulsa [A-Za-zÁÉÍÓÚ]+[^.]*$/i,'')
+    .replace(/\s*[·—-]\s*c[óo]mel[oa] con I[^.]*$/i,'')
+    .replace(/\.?\s*C[óo]melo desde la mochila \(I\)[^.]*\.?/i,'')
+    .replace(/\s*\(tecla [A-Za-z]+\)/gi,'')
+    .replace(/\s*\([A-Z]\)(?=\s|·|$)/g,'')
+    .replace(/\s*·\s*H$/,'')
+    .replace(/\s+con (?:F|Shift|Tab)\b/gi,'')
+    .replace(/\s*\((?:brillan|marcad[oa]s?)[^)]*\)/gi,'')
+    .replace(/\s*·\s*para la forja de Goro$/i,'')
+    .replace(/\s+/g,' ').trim();
 }
+function noticeIconFor(s,kind){
+  if(/cofre/i.test(s))return '🎁';
+  if(/¡Nivel|subes de nivel/i.test(s))return '⭐';
+  if(/misión|secundaria|objetivo/i.test(s))return '📜';
+  if(/reputación/i.test(s))return '🤝';
+  if(/forjad|mejorado tu/i.test(s))return '🔨';
+  if(/cocinado|listo!/i.test(s))return '🍳';
+  if(/poción|pociones/i.test(s))return '🧪';
+  if(/hierba/i.test(s))return '🌿';
+  if(/oro/i.test(s))return '🪙';
+  if(kind==='loot')return '✦';
+  return '';
+}
+function noticeMaterialIcon(name){
+  if(/hierba/i.test(name))return '🌿';
+  if(/bambú/i.test(name))return '🎋';
+  if(/escama/i.test(name))return '🐚';
+  if(/sombra/i.test(name))return '🌑';
+  return '✨';
+}
+/* clave de agrupado + cantidad: oro suma, materiales/peces/pociones cuentan,
+   progresos (2/5) actualizan el marcador en el mismo aviso */
+function noticeParse(s,kind){
+  var m;
+  if(m=s.match(/^\+(\d+) de oro$/))
+    return{key:'oro',amount:+m[1],icon:'🪙',render:function(t){return '+'+t+' de oro';}};
+  if(m=s.match(/^Material:\s*(.+?)(?:\s*×(\d+))?(?:\s*\(llevas \d+\))?(?:\s*·.*)?$/))
+    return{key:'mat:'+m[1].toLowerCase(),amount:+(m[2]||1),
+      icon:noticeMaterialIcon(m[1]),base:m[1]};
+  if(m=s.match(/^(?:Pez|Pescado):\s*(.+?)(?:\s*\(\d+\))?(?:\s*·.*)?$/))
+    return{key:'pez:'+m[1].toLowerCase(),amount:1,icon:'🐟',base:m[1]};
+  if(/^Poción recogida/.test(s))
+    return{key:'pocion',amount:1,icon:'🧪',base:'Poción recogida'};
+  if(m=s.match(/^(.+?)\s*\((\d+\/\d+)\)\.?$/))
+    return{key:'prog:'+m[1].toLowerCase(),amount:1,progress:true,
+      icon:noticeIconFor(s,kind),base:s};
+  return{key:'txt:'+s.toLowerCase(),amount:1,icon:noticeIconFor(s,kind),base:s};
+}
+function noticePriority(s,rarity,kind){
+  if(rarity==='legendario'||rarity==='epico')return 3;
+  if(/¡Nivel|misión[^!]*completada|secundaria completada|derrotado|cofre abierto|reputación|duelo[^!]*completado|revancha ganada|¡(?:Épico|Legendario)!/i.test(s))return 3;
+  if(rarity==='raro')return 2;
+  if(/partida (?:cargada|guardada)|lluvia|niebla|pétalos barre|^(?:Valle de Sakura|Aldea del Bambú|Lago de la Luna|Templo Subterráneo)$/i.test(s))return 1;
+  return kind==='toast'?2:1;
+}
+function noticeDuration(kind,priority,ms){
+  var mob=noticeMobile();
+  var cap=mob?(priority>=3?3000:2500):(priority>=3?3800:3400);
+  var def=kind==='loot'
+    ?(priority>=3?3000:priority===2?2300:2000)
+    :2600;
+  if(!mob&&kind==='loot')def=priority>=3?3400:2800;
+  return Math.min(ms||def,cap);
+}
+/* mismo evento contado dos veces (toast largo + loot corto): se fusiona */
+var NOTICE_STOP={para:1,con:1,una:1,uno:1,los:1,las:1,del:1,que:1,por:1,oro:1,
+  puntos:1,punto:1,habilidad:1,'misión':1,completada:1,secundaria:1,tienes:1,
+  desde:1,cuando:1,necesites:1,mochila:1,equipar:1,equiparlo:1,equipo:1};
+function noticeTokens(s){
+  return s.toLowerCase().replace(/[^a-záéíóúñ0-9 ]/gi,' ').split(/\s+/)
+    .filter(function(w){return w.length>=4&&!NOTICE_STOP[w];});
+}
+function noticeSimilar(a,b){
+  var ta=noticeTokens(a),tb=noticeTokens(b),shared=0,distinct=false;
+  ta.forEach(function(w){
+    if(tb.indexOf(w)>=0){shared++;if(w.length>=6||/\d/.test(w))distinct=true;}
+  });
+  if(distinct&&shared>=2&&shared/Math.min(ta.length,tb.length)>=0.5)return true;
+  /* «completada +140» en ambos, o la misma cifra de oro en ambos */
+  var na=a.match(/\d+/g)||[],nb=b.match(/\d+/g)||[];
+  var sameNum=na.some(function(n){return nb.indexOf(n)>=0;});
+  if(sameNum&&/completada/i.test(a)&&/completada/i.test(b))return true;
+  if(sameNum&&/oro/i.test(a)&&/oro/i.test(b)&&
+     (/^\+/.test(a)||/^\+/.test(b)))return true;
+  return false;
+}
+function noticeRender(e){
+  var txt=e.render?e.render(e.amount)
+    :(e.base+(e.amount>1&&!e.progress?' ×'+e.amount:''));
+  e.el.textContent=(e.icon?e.icon+' ':'')+txt;
+  e.el.className='lootMsg'+(e.rarity?' '+e.rarity:'')+
+    (e.priority>=3?' noticeImportant':'')+
+    (e.kind==='toast'?' noticeToast':'');
+}
+function noticeRemove(e){
+  clearTimeout(e.timer);clearTimeout(e.fadeTimer);
+  var i=noticeEntries.indexOf(e);if(i>=0)noticeEntries.splice(i,1);
+  if(e.el.parentNode)e.el.parentNode.removeChild(e.el);
+}
+function noticeArm(e,ms){
+  clearTimeout(e.timer);clearTimeout(e.fadeTimer);
+  e.el.classList.remove('leaving');
+  e.timer=setTimeout(function(){
+    e.el.classList.add('leaving');
+    e.fadeTimer=setTimeout(function(){noticeRemove(e);},320);
+  },ms);
+}
+function pushNotice(kind,text,rarity,ms){
+  var feed=document.getElementById('lootFeed');
+  if(!feed||text==null||text==='')return;
+  /* por si un reinicio vació la pila a mano */
+  noticeEntries=noticeEntries.filter(function(e){return !!e.el.parentNode;});
+  var s=noticeShorten(text);
+  if(!rarity&&kind==='toast')
+    rarity=/legendario/i.test(s)?'legendario':(/épico/i.test(s)?'epico':null);
+  var parsed=noticeParse(s,kind);
+  var priority=noticePriority(s,rarity,kind);
+  var dur=noticeDuration(kind,priority,ms);
+  var now=Date.now(),i,e;
+  /* repetido: mismo aviso, cantidad actualizada y temporizador reiniciado */
+  for(i=0;i<noticeEntries.length;i++){
+    e=noticeEntries[i];
+    if(e.key===parsed.key){
+      e.count++;e.amount+=parsed.amount;
+      if(parsed.progress)e.base=parsed.base;
+      e.priority=Math.max(e.priority,priority);
+      if(rarity)e.rarity=rarity;
+      e.updatedAt=now;noticeRender(e);noticeArm(e,dur);
+      return;
+    }
+  }
+  /* toast + loot del mismo evento en <0,9 s: uno solo, el texto corto manda */
+  for(i=0;i<noticeEntries.length;i++){
+    e=noticeEntries[i];
+    if(e.kind!==kind&&now-e.updatedAt<900&&noticeSimilar(e.raw,s)){
+      if(kind==='loot'){
+        e.key=parsed.key;e.base=parsed.base;e.render=parsed.render||null;
+        e.icon=parsed.icon;e.amount=parsed.amount;e.count=1;
+        e.progress=!!parsed.progress;e.kind='loot';
+      }
+      e.priority=Math.max(e.priority,priority);
+      if(rarity)e.rarity=rarity;
+      e.updatedAt=now;noticeRender(e);noticeArm(e,dur);
+      return;
+    }
+  }
+  /* pila llena: entra solo si no es menos importante que el más flojo */
+  if(noticeEntries.length>=NOTICE_MAX){
+    var low=noticeEntries.slice().sort(function(a,b){
+      return a.priority-b.priority||a.born-b.born;})[0];
+    if(priority<low.priority)return;
+    noticeRemove(low);
+  }
+  var el=document.createElement('div');
+  e={el:el,key:parsed.key,base:parsed.base,render:parsed.render||null,
+    icon:parsed.icon,amount:parsed.amount,count:1,progress:!!parsed.progress,
+    rarity:rarity||null,priority:priority,kind:kind,raw:s,
+    born:now,updatedAt:now,timer:null,fadeTimer:null};
+  noticeEntries.push(e);
+  feed.appendChild(el);
+  noticeRender(e);noticeArm(e,dur);
+}
+function lootNotice(text,rarity){pushNotice('loot',text,rarity,0);}
 function addItemToBag(id,announce){
   var inst=makeItem(id);inventory.push(inst);
   if(announce)lootNotice('Equipo: '+ITEMS[id].name+' (I)',ITEMS[id].rarity);
@@ -7007,12 +7185,9 @@ var $=function(id){return document.getElementById(id);};
 /* UI móvil: ≤640px de ancho u horizontal bajo táctil (mismo criterio que el CSS) */
 var MOBILE_UI=window.matchMedia?window.matchMedia('(max-width:640px), (max-height:500px) and (pointer:coarse)'):null;
 function isMobileUI(){return !!(MOBILE_UI&&MOBILE_UI.matches);}
-var toastTimer=null;
-function toast(msg,ms){
-  var el=$('toast');el.textContent=msg;el.classList.add('show');
-  clearTimeout(toastTimer);
-  toastTimer=setTimeout(function(){el.classList.remove('show');},ms||2600);
-}
+function toast(msg,ms){pushNotice('toast',msg,null,ms);}
+/* hook mínimo de QA para probar la pila de avisos sin jugar hasta cada NPC */
+window.AstraUI={toast:toast,lootNotice:lootNotice};
 var zoneLabelTimer=null;
 function updateZoneLabel(){
   var el=$('zoneLabel');if(!el)return;
@@ -7816,8 +7991,12 @@ var phaseBannerTimer=null;
 function showPhaseBanner(title,sub,cls){
   var el=$('phaseBanner');
   $('phaseBannerTitle').textContent=title||'¡EL ONI DESATA SU FURIA!';
-  $('phaseBannerSub').textContent=sub||
+  var subText=sub||
     'Invoca esbirros, lanza anillos de sombra y encadena embestidas. ¡Esquiva con Shift!';
+  if(isMobileUI())
+    subText=subText.replace(/¡Esquiva con Shift!/i,'¡Esquiva!')
+      .replace(/\s+con Shift\b/i,'');
+  $('phaseBannerSub').textContent=subText;
   el.classList.toggle('duel',cls==='duel');
   el.classList.remove('hidden');
   requestAnimationFrame(function(){el.classList.add('show');});
@@ -7825,7 +8004,7 @@ function showPhaseBanner(title,sub,cls){
   phaseBannerTimer=setTimeout(function(){
     el.classList.remove('show');
     setTimeout(function(){el.classList.add('hidden');},380);
-  },3200);
+  },isMobileUI()?2200:3200);
 }
 function removeSummoned(){
   for(var i=enemies.length-1;i>=0;i--){

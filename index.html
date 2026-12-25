@@ -483,6 +483,353 @@
     .endGrid{grid-template-columns:repeat(2,1fr)}
     .startBtns .bigBtn{flex:1 1 150px;padding:12px 16px}
   }
+  /* solo móvil: historia corta y «Cómo jugar» (en escritorio no se ven) */
+  .storyShort,.howto{display:none}
+  .gl{font-style:normal}
+
+  /* ============================================================
+     UI MÓVIL (≤640px o horizontal bajo táctil): centro despejado.
+     Todo lo de aquí abajo solo aplica en móvil; escritorio intacto.
+     ============================================================ */
+  @media (max-width:640px), (max-height:500px) and (pointer:coarse){
+    html,body{height:100dvh;touch-action:manipulation}
+    button,.skill,#quest,#minimapWrap,#dialogue,#fishPrompt{touch-action:manipulation}
+    #hint{display:none}
+    .dmgNum{font-size:16px}.dmgNum.crit{font-size:22px}
+
+    /* --- esquina superior izquierda compacta --- */
+    #playerCard{top:calc(6px + env(safe-area-inset-top,0px));left:calc(8px + env(safe-area-inset-left,0px));
+      width:min(150px,38vw);padding:6px 8px 7px;border-radius:13px;z-index:3;
+      background:linear-gradient(160deg,rgba(24,12,48,.66),rgba(24,12,48,.55));
+      border-color:rgba(255,183,213,.4);box-shadow:0 6px 18px rgba(0,0,0,.3)}
+    #avatar,#pClass{display:none}
+    #nameRow{gap:6px}
+    #pName{font-size:13px;letter-spacing:.05em}
+    #levelBadge{font-size:11px;padding:2px 7px;white-space:nowrap}
+    .bar{height:8px;margin-top:5px;margin-right:54px;border-color:rgba(255,255,255,.18);overflow:visible}
+    .bar span{left:calc(100% + 5px);right:auto;width:49px;justify-content:flex-start;
+      font-size:11px;letter-spacing:0;white-space:nowrap}
+    .bar.small{height:4px;margin-right:0}
+    .bar.small span{display:none}
+    #goldRow{gap:0;margin-top:5px;font-size:11px;justify-content:space-between;white-space:nowrap}
+    #goldRow .gl{display:none}
+    #goldRow>span:nth-child(1):before{content:"Oro "}
+    #goldRow>span:nth-child(2):before{content:"Poc "}
+    #goldRow>span:nth-child(3):before{content:"Peces "}
+    #skillRow{display:none}
+    #buffRow{margin-top:5px;gap:4px}
+    .buffChip{font-size:11px;padding:2px 7px 2px 5px}
+    .buffChip svg{width:12px;height:12px}
+
+    /* --- columna derecha deshecha: minimapa, zona efímera, misión-chip --- */
+    #rightCol{inset:0;top:0;right:0;pointer-events:none}
+    #minimapWrap{position:absolute;top:calc(6px + env(safe-area-inset-top,0px));
+      right:calc(8px + env(safe-area-inset-right,0px));width:56px;height:56px;z-index:12;
+      pointer-events:auto;opacity:.88;border-width:2px;box-shadow:0 6px 16px rgba(0,0,0,.35)}
+    #minimapWrap.big{width:118px;height:118px;opacity:1}
+    #zoneLabel{position:absolute;top:calc(118px + env(safe-area-inset-top,0px));
+      right:calc(10px + env(safe-area-inset-right,0px));z-index:3;font-size:11px;padding:3px 10px;
+      background:rgba(20,10,40,.72);opacity:0;transition:opacity .45s ease}
+    #zoneLabel.show{opacity:1}
+    #quest{position:absolute;left:calc(8px + env(safe-area-inset-left,0px));
+      top:calc(95px + env(safe-area-inset-top,0px));z-index:11;pointer-events:auto;cursor:pointer;
+      display:flex;align-items:center;gap:7px;max-width:min(212px,calc(100vw - 212px));
+      padding:6px 26px 6px 11px;border-radius:999px;
+      background:linear-gradient(160deg,rgba(24,12,48,.68),rgba(24,12,48,.56));
+      border-color:rgba(255,209,102,.45);box-shadow:0 6px 18px rgba(0,0,0,.3)}
+    #quest:after{content:"▾";position:absolute;right:10px;top:50%;transform:translateY(-50%);
+      font-size:12px;font-weight:900;color:#ffd166}
+    #quest h3,#questDesc,#sideQuest,#renQuestHud,#lanternQuestHud,#duelQuestHud{display:none}
+    #questTitle{font-size:12.5px;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    #questProg{font-size:0;line-height:0;margin-top:0;white-space:nowrap}
+    #questProg:after{content:attr(data-short);font-size:12.5px;line-height:1.2;color:#7ef0c9}
+    #quest.open{display:block;max-width:min(300px,80vw);max-height:48dvh;overflow-y:auto;
+      padding:11px 30px 11px 13px;border-radius:16px;touch-action:pan-y;
+      background:linear-gradient(160deg,rgba(24,12,48,.94),rgba(24,12,48,.88))}
+    #quest.open:after{content:"▴";top:13px;transform:none}
+    #quest.open h3{display:block;font-size:11px}
+    #quest.open #questTitle{white-space:normal;font-size:14px}
+    #quest.open #questDesc{display:block;font-size:12.5px}
+    #quest.open #questProg{font-size:12.5px;line-height:1.35;margin-top:4px}
+    #quest.open #questProg:after{content:none}
+    #quest.open #sideQuest,#quest.open #renQuestHud:not(.hidden),
+    #quest.open #lanternQuestHud:not(.hidden),#quest.open #duelQuestHud:not(.hidden){display:block}
+    #quest.open #sideQuestTitle,#quest.open #renQuestTitle,
+    #quest.open #lanternQuestTitle,#quest.open #duelQuestTitle{display:block;font-size:11px}
+    #quest.open #sideQuestDesc{display:block;font-size:12px}
+    #quest.open #sideQuestProg,#quest.open #renQuestProg,
+    #quest.open #lanternQuestProg,#quest.open #duelQuestProg{font-size:12px}
+
+    /* --- iconos secundarios: fila horizontal bajo el minimapa --- */
+    #btnBag,#btnSkills,#btnQuests,#btnPause{top:calc(70px + env(safe-area-inset-top,0px));
+      left:auto;width:44px;height:44px;z-index:3;opacity:.9}
+    #btnBag{right:calc(152px + env(safe-area-inset-right,0px))}
+    #btnSkills{right:calc(104px + env(safe-area-inset-right,0px));overflow:visible}
+    #btnQuests{right:calc(56px + env(safe-area-inset-right,0px))}
+    #btnPause{right:calc(8px + env(safe-area-inset-right,0px))}
+    #btnBag svg,#btnSkills svg,#btnQuests svg,#btnPause svg{width:22px;height:22px}
+    #btnBag small,#btnSkills small,#btnQuests small,#btnPause small,
+    #btnBag .key,#btnSkills .key,#btnQuests .key,#btnPause .key{display:none}
+    #skillBadge{min-width:20px;height:20px;font-size:11.5px;top:-5px;right:-5px}
+
+    /* --- jefe, objetivo, combo, toast, botín: pegados a los bordes --- */
+    #bossBar{top:calc(124px + env(safe-area-inset-top,0px));left:auto;
+      right:calc(8px + env(safe-area-inset-right,0px));transform:none;
+      width:min(212px,54vw);text-align:right;z-index:2;pointer-events:none}
+    #bossName{font-size:11.5px;letter-spacing:.08em}
+    #bossTrack{height:9px;margin-top:4px}
+    #bossPhase{font-size:11px;letter-spacing:.14em;margin-top:3px}
+    #phaseBanner{top:24%}
+    #phaseBannerTitle{font-size:25px}
+    #phaseBannerSub{font-size:13px}
+    #targetLabel{top:calc(208px + env(safe-area-inset-top,0px));bottom:auto;z-index:2;
+      min-width:138px;padding:4px 12px 6px;background:rgba(24,12,48,.72)}
+    #targetName{font-size:11.5px}
+    #combo{right:calc(12px + env(safe-area-inset-right,0px));
+      top:calc(164px + env(safe-area-inset-top,0px));z-index:2}
+    #comboCount{font-size:32px}
+    #comboLabel{font-size:11px;letter-spacing:.18em}
+    #comboBarWrap{width:74px;height:6px;margin-top:6px}
+    #toast{top:calc(150px + env(safe-area-inset-top,0px));z-index:14;pointer-events:none;
+      font-size:13px;line-height:1.3;padding:7px 15px;border-radius:18px;max-width:84vw;
+      white-space:normal;text-align:center;background:rgba(24,12,48,.88)}
+    #lootFeed{left:calc(8px + env(safe-area-inset-left,0px));
+      top:calc(130px + env(safe-area-inset-top,0px));z-index:3;max-width:48vw;gap:5px}
+    .lootMsg{font-size:12px;padding:5px 10px;background:rgba(24,12,48,.82)}
+    .lootMsg:nth-child(n+4){display:none}
+
+    /* --- joystick discreto --- */
+    #joyBase{left:calc(10px + env(safe-area-inset-left,0px));
+      bottom:calc(12px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));
+      width:96px;height:96px;z-index:4;background:rgba(24,12,48,.26);
+      border-color:rgba(255,255,255,.3)}
+    #joyKnob{width:44px;height:44px;opacity:.92}
+
+    /* --- acciones en arco inferior derecho --- */
+    #skills{right:env(safe-area-inset-right,0px);
+      bottom:max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px));
+      width:192px;height:192px;z-index:4}
+    #skills .skill{position:absolute;opacity:.88;padding-bottom:4px}
+    #skills .skill svg{width:21px;height:21px}
+    #skills .skill small{font-size:8.5px;letter-spacing:.02em}
+    #skills .skill .key{display:none}
+    #btnAtk{right:8px;bottom:8px;width:64px;height:64px;opacity:.94}
+    #btnAtk svg{width:30px;height:30px}
+    #btnFire{right:80px;bottom:10px;width:48px;height:48px}
+    #btnDash{right:10px;bottom:80px;width:48px;height:48px}
+    #btnHeal{right:72px;bottom:72px;width:48px;height:48px}
+    #btnUlt{right:132px;bottom:36px;width:48px;height:48px}
+    #btnPotion{right:36px;bottom:132px;width:48px;height:48px}
+    #potionCount{font-size:11px;top:2px;left:7px}
+    #btnLock{right:calc(124px + env(safe-area-inset-right,0px));
+      bottom:calc(104px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));
+      width:44px;height:44px;z-index:4;opacity:.88;padding-bottom:4px}
+    #btnLock svg{width:20px;height:20px}
+    #btnLock small{font-size:8.5px}
+    #btnLock .key{display:none}
+
+    /* --- hablar / pescar: chip centrado sobre el arco --- */
+    #btnTalk{bottom:calc(192px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));
+      z-index:6;max-width:78vw;min-height:44px;padding:10px 18px;font-size:14px}
+    #fishPrompt{bottom:calc(192px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));
+      z-index:6;width:min(322px,86vw);padding:9px 13px 11px;border-radius:16px}
+    #fishTitle{font-size:15px}
+    #fishHint{font-size:12px}
+    #hud.fishing #btnTalk{display:none}
+
+    /* --- diálogo: hoja inferior que sustituye a los controles --- */
+    #dialogue{left:0;right:0;bottom:0;transform:none;width:auto;z-index:13;
+      max-height:35dvh;border-radius:18px 18px 0 0;gap:10px;
+      padding:11px calc(14px + env(safe-area-inset-right,0px))
+              calc(11px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)))
+              calc(14px + env(safe-area-inset-left,0px));
+      background:linear-gradient(160deg,rgba(30,14,58,.96),rgba(30,14,58,.92))}
+    #dlgPortrait{width:40px;height:40px}
+    #dlgBody{overflow-y:auto;max-height:calc(35dvh - 22px);touch-action:pan-y;
+      overscroll-behavior:contain}
+    #dlgName{font-size:11px;padding:2px 10px}
+    #dlgText{font-size:14px;line-height:1.42;min-height:0;margin-top:6px}
+    #dlgHint{font-size:11px;margin-top:5px}
+    #dlgChoices{gap:7px;margin-top:9px}
+    .dlgBtn{min-height:44px;font-size:14px;padding:8px 12px 8px 9px;border-radius:12px}
+    #hud.dlgOpen #skills,#hud.dlgOpen #joyBase,#hud.dlgOpen #btnLock,
+    #hud.dlgOpen #btnTalk,#hud.dlgOpen #fishPrompt{display:none}
+
+    /* --- paneles: hoja inferior casi completa, cabecera fija con cierre --- */
+    .overlay{align-items:flex-end;padding:0;touch-action:manipulation}
+    .card{width:100%;max-height:94dvh;border-radius:22px 22px 0 0;
+      padding:0 calc(14px + env(safe-area-inset-right,0px))
+              calc(16px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)))
+              calc(14px + env(safe-area-inset-left,0px));
+      touch-action:pan-y;overscroll-behavior:contain}
+    .panelCard{padding-top:0}
+    .panelHead{position:sticky;top:0;z-index:5;gap:10px;
+      margin:0 calc(-14px - env(safe-area-inset-right,0px)) 0 calc(-14px - env(safe-area-inset-left,0px));
+      padding:13px calc(14px + env(safe-area-inset-right,0px)) 9px calc(14px + env(safe-area-inset-left,0px));
+      background:linear-gradient(180deg,rgba(38,17,74,.98),rgba(34,15,66,.96));
+      border-bottom:1px solid rgba(255,183,213,.28)}
+    .panelHead h2{font-size:23px}
+    .panelHead .kicker{font-size:11px;letter-spacing:.2em}
+    .panelSub{font-size:12.5px;margin-top:4px}
+    .closeBtn{width:44px;height:44px;font-size:19px}
+    .wallet{gap:6px;margin:11px 0 2px}
+    .wallet span{font-size:12.5px;padding:5px 11px}
+    .statsGrid{gap:7px;margin:11px 0}
+    .statBox{padding:8px 10px;border-radius:12px}
+    .statBox small{font-size:11px;letter-spacing:.06em}
+    .statBox b{font-size:17px}
+    .statBox em{font-size:11px}
+    .panelCard h3.sec{font-size:12px;margin:15px 0 8px}
+    .equipGrid,.itemGrid{grid-template-columns:1fr;gap:9px}
+    .itemCard{padding:11px 12px;border-radius:14px}
+    .itemCard.empty{min-height:0}
+    .itemName{font-size:15px}
+    .itemSlot{font-size:11px}
+    .itemStats{font-size:12.5px}
+    .itemCmp{font-size:12px}
+    .itemSet{font-size:12px}
+    .itemBtn{min-height:44px;font-size:14px;padding:9px 12px}
+    .tabs{gap:8px;margin:11px 0 2px}
+    .tabBtn{min-height:44px;font-size:14px}
+    .emptyNote{font-size:13px;padding:12px}
+    .matGrid{grid-template-columns:1fr;gap:9px}
+    .matCard{padding:10px 12px}
+    .matName{font-size:14.5px}
+    .matDesc{font-size:12px}
+    .costLine{font-size:12.5px}
+    .forgeConfirm p{font-size:12.5px}
+    .repSources{font-size:12.5px}
+    .setPanel{padding:12px 14px}
+    .setPanel h4{font-size:17px}
+    .setPieces{grid-template-columns:1fr}
+    .setPieceRow{font-size:12px}
+    .setBonus{font-size:12.5px}
+    .choiceGrid{grid-template-columns:1fr;gap:9px;margin-top:13px}
+    .choiceCard{min-height:0;padding:13px 14px;border-radius:15px}
+    .choiceName{font-size:17px}
+    .choiceDesc{font-size:13px}
+    #levelOverlay .card{padding-top:16px}
+    .menuCard{text-align:center}
+    #pauseOverlay .card{padding-top:16px}
+    .menuTitle{font-size:27px}
+    .menuBtns{gap:9px;margin-top:14px}
+    .menuBtn{min-height:50px;font-size:15px;padding:11px 16px}
+    .confirmBox{margin-top:11px;padding:12px}
+    .confirmBox p{font-size:13.5px}
+    .confirmBtns .menuBtn{min-height:46px;font-size:14px}
+    .setRow{padding:11px 12px;margin-top:9px;border-radius:14px}
+    .setLabel{font-size:14.5px}
+    .setHint{font-size:12px}
+    .segBtn{min-height:44px;font-size:13px}
+    .muteBtn{min-height:44px;font-size:13px}
+    .qObjective{padding:11px 13px;margin-top:11px}
+    .qObjective b{font-size:16px}
+    .qObjective p{font-size:12.5px}
+    .qEntry{padding:10px 12px}
+    .qEntryName{font-size:14.5px}
+    .qEntryDesc{font-size:12.5px}
+    .qEntryProg{font-size:12px}
+    .skillFxStrip{gap:6px;margin:10px 0 2px}
+    .skillFxStrip span{font-size:11.5px;padding:4px 9px}
+    .skillBranches{grid-template-columns:1fr;gap:11px;margin-top:13px}
+    .skillBranch{padding:12px 12px 11px;border-radius:16px}
+    .skillBranchName{font-size:18px}
+    .skillBranchDesc{font-size:12px}
+    .skillNode{padding:10px 11px;margin-top:16px}
+    .skillNodeName{font-size:15px}
+    .skillEffect{font-size:12.5px}
+    .skillReq{font-size:11.5px}
+    .skillBtn,.skillConfirmBtn{min-height:44px;font-size:14px}
+    .skillRespec{padding:12px 14px;margin-top:13px}
+    .skillRespec p{font-size:12.5px}
+    .smallNote{font-size:11.5px;margin-top:10px}
+
+    /* --- pantalla inicial compacta: jugar sin scroll --- */
+    #startScreen,#endScreen{align-items:center;
+      padding:12px calc(12px + env(safe-area-inset-right,0px))
+              calc(12px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)))
+              calc(12px + env(safe-area-inset-left,0px))}
+    #startScreen .card,#endScreen .card{width:min(430px,94vw);
+      max-height:calc(100dvh - 24px - max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));
+      border-radius:24px;padding:16px 18px 14px}
+    #startScreen .kicker,#endScreen .kicker{font-size:11px;letter-spacing:.24em}
+    #startScreen h1.title,#endScreen h1.title{font-size:36px}
+    #startScreen .subtitle{font-size:11.5px;letter-spacing:.16em;margin-top:3px}
+    #startScreen .story,#startScreen .controls,#startScreen .smallNote{display:none}
+    .storyShort{display:block;color:#f3eaff;font-weight:700;font-size:13px;
+      line-height:1.42;margin:8px auto 2px;max-width:400px}
+    #saveSummary{margin-top:9px;padding:7px 10px;font-size:11.5px;line-height:1.42}
+    .startBtns{margin-top:11px;gap:9px}
+    .startBtns .bigBtn{flex:1 1 138px;min-height:52px;font-size:16px;padding:12px 14px;margin-top:0}
+    .startBtns .bigBtn.altBtn{flex:1 1 118px;min-height:46px;font-size:14.5px;padding:10px 14px}
+    #startScreen .confirmBox{margin-top:10px}
+    .howto{display:block;flex:1 1 118px;margin-top:0}
+    .howto[open]{flex:1 1 100%}
+    .howto summary{list-style:none;min-height:46px;display:flex;align-items:center;justify-content:center;
+      border:1px solid rgba(255,183,213,.5);border-radius:999px;padding:10px 16px;
+      font-weight:900;font-size:13.5px;color:#ffe9a8;cursor:pointer;touch-action:manipulation}
+    .howto summary::-webkit-details-marker{display:none}
+    .howtoBody{font-size:12.5px;font-weight:700;line-height:1.6;color:#e9ddff;
+      padding:9px 6px 2px;text-align:left}
+    #endScreen .story{display:block;font-size:13.5px;line-height:1.45;margin-top:10px}
+    .endGrid{gap:7px;margin:13px 0 2px}
+  }
+
+  /* --- horizontal bajo (844×390 y similares): aún menos UI --- */
+  @media (max-height:500px) and (pointer:coarse){
+    #playerCard{width:min(150px,30vw)}
+    #minimapWrap{width:52px;height:52px}
+    #minimapWrap.big{width:112px;height:112px}
+    #btnBag,#btnSkills,#btnQuests,#btnPause{top:calc(64px + env(safe-area-inset-top,0px))}
+    #zoneLabel{top:calc(112px + env(safe-area-inset-top,0px))}
+    #quest{max-width:min(240px,34vw)}
+    #quest.open{max-width:min(320px,46vw);max-height:72dvh}
+    #bossBar{top:calc(6px + env(safe-area-inset-top,0px));left:50%;right:auto;
+      transform:translateX(-50%);width:min(400px,44vw);text-align:center}
+    #targetLabel{top:calc(52px + env(safe-area-inset-top,0px))}
+    #toast{top:calc(86px + env(safe-area-inset-top,0px));max-width:56vw}
+    #combo{top:calc(118px + env(safe-area-inset-top,0px))}
+    #comboCount{font-size:30px}
+    #lootFeed{top:calc(132px + env(safe-area-inset-top,0px));max-width:34vw}
+    #joyBase{width:88px;height:88px;left:calc(12px + env(safe-area-inset-left,0px));
+      bottom:calc(10px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)))}
+    #joyKnob{width:40px;height:40px}
+    #skills{width:172px;height:172px}
+    #btnAtk{width:60px;height:60px}
+    #btnFire{right:72px;bottom:10px;width:44px;height:44px}
+    #btnDash{right:10px;bottom:72px;width:44px;height:44px}
+    #btnHeal{right:64px;bottom:64px;width:44px;height:44px}
+    #btnUlt{right:120px;bottom:32px;width:44px;height:44px}
+    #btnPotion{right:32px;bottom:120px;width:44px;height:44px}
+    #btnLock{right:calc(112px + env(safe-area-inset-right,0px));
+      bottom:calc(98px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)))}
+    #btnTalk{bottom:calc(166px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)))}
+    #fishPrompt{bottom:calc(166px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));
+      width:min(320px,52vw)}
+    #dlgPortrait{width:36px;height:36px}
+    .overlay{padding:8px calc(8px + env(safe-area-inset-right,0px))
+      calc(8px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)))
+      calc(8px + env(safe-area-inset-left,0px))}
+    .card{width:min(840px,97vw);max-height:calc(100dvh - 16px -
+      max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));border-radius:20px}
+    #startScreen .card,#endScreen .card{width:min(660px,95vw);padding:12px 20px 11px}
+    #startScreen h1.title,#endScreen h1.title{font-size:30px}
+    .storyShort{font-size:12.5px;margin-top:6px;max-width:560px}
+    #saveSummary{margin-top:7px;padding:6px 10px;font-size:11.5px}
+    .startBtns{margin-top:9px}
+    .startBtns .bigBtn{flex:1 1 150px;min-height:48px;font-size:15px}
+    .howto{margin-top:7px}
+    .howto summary{min-height:40px;padding:7px 16px}
+  }
+  @media (max-height:500px) and (pointer:coarse) and (min-width:700px){
+    .itemGrid{grid-template-columns:repeat(2,1fr)}
+    .equipGrid{grid-template-columns:repeat(3,1fr)}
+    .statsGrid{grid-template-columns:repeat(4,1fr)}
+    .matGrid{grid-template-columns:repeat(2,1fr)}
+    .setPieces{grid-template-columns:repeat(3,1fr)}
+    .skillBranches{grid-template-columns:repeat(3,1fr)}
+    .choiceGrid{grid-template-columns:repeat(3,1fr)}
+  }
 </style>
 </head>
 <body>
@@ -501,7 +848,7 @@
     <div class="bar"><i id="hpFill"></i><span id="hpText">120 / 120</span></div>
     <div class="bar"><i id="mpFill"></i><span id="mpText">60 / 60</span></div>
     <div class="bar small"><i id="xpFill"></i><span id="xpText">XP 0 / 100</span></div>
-    <div id="goldRow"><span>Oro <b id="goldText">0</b></span><span>Pociones <b id="potionText">2</b></span><span>Peces <b id="fishText">0</b></span></div>
+    <div id="goldRow"><span><i class="gl">Oro</i> <b id="goldText">0</b></span><span><i class="gl">Pociones</i> <b id="potionText">2</b></span><span><i class="gl">Peces</i> <b id="fishText">0</b></span></div>
     <div id="skillRow"><span>Puntos de habilidad</span><b id="skillText">0</b><span class="skillKey">tecla B</span></div>
     <div id="buffRow" aria-live="polite"></div>
   </div>
@@ -593,6 +940,7 @@
     <h1 class="title">ASTRA</h1>
     <div class="subtitle">— CRÓNICAS DE SAKURA —</div>
     <p class="story">El Oni de la Sombra ha despertado y sus monstruos invaden el Valle de Sakura. Eres <b>Zeta</b>, shinigami saiyajin del santuario: derrota a las criaturas, recoge su botín, equipa armas y armaduras, compra en la tienda de <b>Yuna</b>, recupera los tres cristales de Astra y enfréntate al Oni en el santuario del norte —cuidado: a mitad de vida desata su furia. Te acompaña <b>Kitsu</b>, un kitsune que ataca a tus enemigos; los <b>lobos espíritu</b> embisten tras un aviso (esquiva con Shift) y Yuna tiene una misión secundaria de hierbas luciérnaga. Al este está la <b>Aldea del Bambú</b>, con cofres, hoguera y cascada; allí vive <b>Ren</b>, un cartógrafo que conoce la historia del templo y tiene un encargo para ti. Habla con Yuna y con Ren y elige tus respuestas: tus decisiones cambian precios, recompensas y pistas. Y junto al santuario se abre el <b>Templo Subterráneo</b>: enciende sus tres braseros, supera al Guardián de Piedra y reclama el cofre de equipo raro. Reúne el <b>Set del Templo</b> para sus bonus, esquiva las flechas anunciadas de los <b>arqueros oscuros</b> élite y ayuda a Ren a reencender los faroles de la aldea. Al oeste, siguiendo los faroles, el <b>Lago de la Luna</b>: pesca en su muelle con F y cuidado con sus espíritus. Cada nivel ganado da <b>1 punto de habilidad</b> para el árbol de la tecla <b>B</b> —katana, fuego o espíritu— y en el altar del santuario puedes reiniciar el árbol por 40 de oro. Y en el claro sur del Lago de la Luna espera <b>Kaede</b>, la Espadachina del Atardecer: solo aceptará tu duelo si antes derrotas al Guardián de Piedra o al Oni. Esquiva, hace parry y contraataca… y su revancha es aún más dura. Y la aldea vive: <b>Goro el herrero</b> tiene su forja junto a la plaza de la Aldea del Bambú y mejora tu equipo hasta <b>+3</b> con oro y materiales de cada zona; en las <b>hogueras</b> puedes cocinar los peces del lago con hierbas luciérnaga para platos con <b>buffs temporales</b>; y tu <b>reputación</b> con los aldeanos crece con cada favor: a más reputación, más descuento en la tienda y la forja.</p>
+    <p class="storyShort">El Oni de la Sombra ha despertado. Eres <b>Zeta</b>, shinigami saiyajin del santuario: recupera los tres cristales de Astra, ayuda a la aldea y salva el Valle de Sakura.</p>
     <div class="controls">
       <div><b>WASD</b> Moverse</div><div><b>Ratón</b> Arrastrar: cámara</div>
       <div><b>Clic / J</b> Ataque con katana</div><div><b>K</b> Bola de fuego</div>
@@ -611,6 +959,10 @@
       <button class="bigBtn hidden" id="btnContinue">Continuar</button>
       <button class="bigBtn" id="btnStart">Comenzar la aventura</button>
       <button class="bigBtn altBtn" id="btnStartSettings">Ajustes</button>
+      <details class="howto">
+        <summary>Cómo jugar</summary>
+        <div class="howtoBody">Joystick izquierdo para moverte · desliza para girar la cámara · pellizca con dos dedos para el zoom. Abajo a la derecha: atacar, fuego, esquiva, curar, meteoro, poción y fijar objetivo. El botón dorado sirve para hablar, abrir cofres, leer carteles, descansar y cocinar en hogueras, mejorar equipo con Goro o pescar en el muelle del Lago de la Luna. Toca la misión o el minimapa para ampliarlos. La partida se guarda sola en hogueras, al subir de nivel, al avanzar la misión y al comprar.</div>
+      </details>
     </div>
     <div class="confirmBox hidden" id="confirmNew" role="alertdialog" aria-label="Confirmar nueva partida">
       <p id="confirmNewText">¿Empezar una partida nueva? Se borrará el progreso guardado.</p>
@@ -4925,16 +5277,28 @@ function updateBuffHUD(){
   /* la columna izquierda baja según la altura real de la tarjeta
      (los chips de buff pueden ocupar una o dos líneas) */
   var card=document.getElementById('playerCard');
-  if(card){
-    var mobile=window.innerWidth<=640;
+  if(card&&isMobileUI()){
+    /* en móvil los iconos van en fila arriba: nada de bajarlos en columna.
+       Solo la misión-chip (y el botín) se apartan si la tarjeta crece con buffs */
+    ['btnBag','btnPause','btnQuests','btnSkills'].forEach(function(id){
+      var el=document.getElementById(id);if(el)el.style.top='';
+    });
+    var cardBottom=Math.round(card.getBoundingClientRect().bottom);
+    var questEl=document.getElementById('quest');
+    if(questEl)questEl.style.top=(cardBottom+6)+'px';
+    var feedM=document.getElementById('lootFeed');
+    if(feedM)feedM.style.top=(cardBottom+40)+'px';
+  }else if(card){
     var baseTop=Math.round(card.getBoundingClientRect().bottom)+10;
-    var step=mobile?62:66;
+    var step=66;
     ['btnBag','btnPause','btnQuests','btnSkills'].forEach(function(id,i){
       var el=document.getElementById(id);if(!el)return;
       el.style.top=html===''?'':(baseTop+i*step)+'px';
     });
     var feed=document.getElementById('lootFeed');
     if(feed)feed.style.top=html===''?'':baseTop+'px';
+    var questD=document.getElementById('quest');
+    if(questD)questD.style.top='';
   }
 }
 /* el temporizador solo corre jugando (no en pausa ni en menús) */
@@ -6435,7 +6799,7 @@ function updateLock(dt){
   lockBeam.scale.y=Math.max(0.1,dy-0.2);lockBeam.position.y=(dy-0.2)/2+0.15;
   $('targetHp').style.width=clamp(e.hp/e.maxHp*100,0,100)+'%';
   var bossShown=(boss&&boss.active&&!boss.dead)||duel.active;
-  $('targetLabel').style.transform='translate(-50%,'+(bossShown&&window.innerWidth>640?46:0)+'px)';
+  $('targetLabel').style.transform='translate(-50%,'+(bossShown&&!isMobileUI()?46:0)+'px)';
 }
 
 var pickups=[];
@@ -6640,17 +7004,25 @@ function spawnProjectile(from,dir,speed,dmg,friendly,color,radius,arrow,bubble,k
 
 /* ================= HUD ================= */
 var $=function(id){return document.getElementById(id);};
+/* UI móvil: ≤640px de ancho u horizontal bajo táctil (mismo criterio que el CSS) */
+var MOBILE_UI=window.matchMedia?window.matchMedia('(max-width:640px), (max-height:500px) and (pointer:coarse)'):null;
+function isMobileUI(){return !!(MOBILE_UI&&MOBILE_UI.matches);}
 var toastTimer=null;
 function toast(msg,ms){
   var el=$('toast');el.textContent=msg;el.classList.add('show');
   clearTimeout(toastTimer);
   toastTimer=setTimeout(function(){el.classList.remove('show');},ms||2600);
 }
+var zoneLabelTimer=null;
 function updateZoneLabel(){
   var el=$('zoneLabel');if(!el)return;
   el.textContent=state.inDungeon?'Templo Subterráneo':
     (state.zone==='aldea'?'Aldea del Bambú':
      (state.zone==='lago'?'Lago de la Luna':'Valle de Sakura'));
+  /* en móvil la etiqueta es efímera: aparece al cambiar de zona y se desvanece */
+  el.classList.add('show');
+  clearTimeout(zoneLabelTimer);
+  zoneLabelTimer=setTimeout(function(){el.classList.remove('show');},2800);
 }
 var QUESTS=[
   {title:'El valle en peligro',desc:'Derrota a las criaturas que invaden el Valle de Sakura.',goal:5,label:'Criaturas derrotadas'},
@@ -6663,6 +7035,7 @@ function updateQuestHUD(){
   $('questTitle').textContent=q.title;
   $('questDesc').textContent=q.desc;
   $('questProg').textContent=q.label+': '+Math.min(state.questCount,q.goal)+' / '+q.goal;
+  $('questProg').dataset.short=Math.min(state.questCount,q.goal)+'/'+q.goal;
   updateSideQuestHUD();
 }
 function updateSideQuestHUD(){
@@ -7223,6 +7596,31 @@ $('btnQuestClose').addEventListener('click',function(){closePanels();});
 $('btnSkills').addEventListener('click',function(){initAudio();openSkillTree(false);});
 $('btnSkillClose').addEventListener('click',function(){closePanels();});
 $('btnTalk').addEventListener('click',function(){initAudio();if(!state.paused)interact();});
+/* UI móvil: misión-chip expandible y minimapa ampliable (en escritorio no hacen nada) */
+var questChipTimer=null;
+$('quest').addEventListener('click',function(){
+  if(!isMobileUI())return;
+  initAudio();
+  var q=$('quest'),open=q.classList.toggle('open');
+  q.setAttribute('aria-expanded',open?'true':'false');
+  clearTimeout(questChipTimer);
+  if(open)questChipTimer=setTimeout(function(){
+    q.classList.remove('open');q.setAttribute('aria-expanded','false');
+  },7000);
+});
+$('quest').setAttribute('aria-expanded','false');
+$('minimapWrap').addEventListener('click',function(){
+  if(!isMobileUI())return;
+  initAudio();
+  $('minimapWrap').classList.toggle('big');
+  drawMinimap();
+});
+window.addEventListener('resize',function(){
+  if(!isMobileUI()){
+    $('quest').classList.remove('open');
+    $('minimapWrap').classList.remove('big');
+  }
+});
 $('fishPrompt').addEventListener('click',function(){initAudio();if(state.playing&&!state.over&&!state.paused)interact();});
 $('dialogue').addEventListener('click',function(){initAudio();dlgAdvance();});
 
@@ -7829,13 +8227,14 @@ function nearestInteract(){
 function updateInteractPrompt(){
   var btn=$('btnTalk');
   if(!state.playing||state.over||state.paused||state.dlgIdx>=0){btn.classList.add('hidden');return;}
+  var keyHint=isMobileUI()?'':'  (F)';
   if(typeof fishing!=='undefined'&&fishing.phase!=='idle'){
-    btn.textContent=(fishing.phase==='bite'?'¡Tirar de la caña!':'Recoger la caña')+'  (F)';
+    btn.textContent=(fishing.phase==='bite'?'¡Tirar de la caña!':'Recoger la caña')+keyHint;
     btn.classList.remove('hidden');return;
   }
   var near=nearestInteract();
   if(!near){btn.classList.add('hidden');return;}
-  btn.textContent=near.label+'  (F)';
+  btn.textContent=near.label+keyHint;
   btn.classList.remove('hidden');
 }
 /* ================= motor de diálogos ramificados =================
@@ -7856,6 +8255,7 @@ function startDialogue(tree,node){
   if(!state.playing||state.over)return;
   dlg.open=true;dlg.tree=tree;state.dlgIdx=0;state.dlgKind=tree;
   $('dialogue').classList.remove('hidden');
+  $('hud').classList.add('dlgOpen');
   $('btnTalk').classList.add('hidden');
   keys={};joyVec.x=0;joyVec.y=0;
   setPaused(true);
@@ -7958,6 +8358,7 @@ function closeDialogue(){
   dlg.open=false;dlg.node=null;dlg.choices=[];dlg.typing=false;
   state.dlgIdx=-1;
   $('dialogue').classList.add('hidden');
+  $('hud').classList.remove('dlgOpen');
   $('dlgChoices').classList.remove('show');
   setPaused(worldShouldPause());
   updateInteractPrompt();
@@ -8747,6 +9148,7 @@ var fishing={phase:'idle',timer:0,biteT:0,castX:0,castZ:0,bobX:0,bobZ:0,rippleT:
 var FISH_BITE_WINDOW=1.2,FISH_PERFECT=0.35;
 function fishPromptUI(){
   var el=$('fishPrompt');
+  $('hud').classList.toggle('fishing',fishing.phase!=='idle');
   if(fishing.phase==='idle'){el.classList.add('hidden');el.classList.remove('bite');return;}
   el.classList.remove('hidden');
   el.classList.toggle('bite',fishing.phase==='bite');
@@ -12506,6 +12908,7 @@ function exitToTitle(saveFirst){
   ['pauseOverlay','settingsOverlay','invOverlay','shopOverlay','questOverlay','skillOverlay','forgeOverlay','cookOverlay','levelOverlay','endScreen','dialogue']
     .forEach(function(id){$(id).classList.add('hidden');});
   $('dlgChoices').classList.remove('show');
+  $('hud').classList.remove('dlgOpen');
   $('hud').classList.add('hidden');
   $('startScreen').classList.remove('hidden');
   refreshStartScreen();

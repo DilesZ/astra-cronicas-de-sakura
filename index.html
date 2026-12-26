@@ -15455,11 +15455,20 @@ function animate(){
     if(mmTimer<=0&&state.playing){mmTimer=0.12;drawMinimap();}
     hudTimer-=rawDt;
     if(hudTimer<=0&&state.playing){hudTimer=0.15;updateHUD();}
+    if(window.__astraBridge)window.__astraBridge.onFrame.forEach(function(cb){try{cb(dt);}catch(e){}});
     renderer.render(scene,camera);
   }catch(err){
     errBox.style.display='block';errBox.textContent='Error: '+(err&&err.message?err.message:err);
   }
 }
+/* Puente ruta C+A (assets-ca.js): expone lo mínimo para cargar VRM/GLB
+   en caliente sin tocar gameplay, timings ni guardado. registerCull
+   envuelto para fijar origR (perfApplyTier escala radios desde origR). */
+window.__astraBridge={scene:scene,camera:camera,renderer:renderer,hero:hero,
+  player:player,state:state,colliders:colliders,groundH:groundH,
+  registerCull:function(obj,x,z,r,hideIf){registerCull(obj,x,z,r,hideIf);
+    cullables[cullables.length-1].origR=r||88;},
+  onFrame:[]};
 animate();
 
 window.addEventListener('resize',function(){
@@ -16137,5 +16146,6 @@ refreshStartScreen();
 updateQuestHUD();updateHUD();
 })();
 </script>
+<script src="assets-ca.js" defer></script>
 </body>
 </html>

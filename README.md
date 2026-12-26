@@ -1,8 +1,16 @@
 # Astra — Crónicas de Sakura
 
-RPG 3D de anime y fantasía en el navegador, construido con [Three.js](https://threejs.org/). Juega como Hikari en el valle de sakura: explora la Aldea del Bambú, el Templo Subterráneo y el Lago de la Luna, pesca, forja equipo, sube de nivel con árbol de habilidades y enfréntate al Guardián de Piedra, a Kaede en duelo y al Oni de la Sombra.
+RPG 3D de anime y fantasía en el navegador, construido con [Three.js](https://threejs.org/). Juega como Zeta en el valle de sakura: explora la Aldea del Bambú, el Templo Subterráneo y el Lago de la Luna, pesca, forja equipo, sube de nivel con árbol de habilidades y enfréntate al Guardián de Piedra, a Kaede en duelo y al Oni de la Sombra.
 
-Todo el juego vive en un único `index.html` autocontenido, sin build. Se sirve como sitio estático.
+El juego vive en `index.html` (Three.js r186 embebido, sin build) más la
+ruta C+A en `assets-ca.js`: protagonista VRM anime y mundo GLB CC0 que se
+cargan en caliente desde `assets/` (si un asset falla, queda el visual
+procedural clásico). Los modelos viajan como texto base64 (`.b64`) porque
+el conector de publicación a GitHub solo acepta UTF-8 (≤16 MiB en total,
+sin binarios); el navegador los decodifica antes de parsearlos. Licencias
+CC0 de los modelos en `LICENSES.md`; `tools/optimizar-vrm.py` regenera el
+VRM optimizado desde el original (luego se codifica a
+`assets/zeta.vrm.b64.part1 + zeta.vrm.b64.part2`). Se sirve como sitio estático.
 
 ## Controles
 

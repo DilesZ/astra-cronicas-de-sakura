@@ -3,12 +3,18 @@
 RPG 3D de anime y fantasía en el navegador, construido con [Three.js](https://threejs.org/). Juega como Zeta en el valle de sakura: explora la Aldea del Bambú, el Templo Subterráneo y el Lago de la Luna, pesca, forja equipo, sube de nivel con árbol de habilidades y enfréntate al Guardián de Piedra, a Kaede en duelo y al Oni de la Sombra.
 
 El juego vive en `index.html` (Three.js r186 embebido, sin build) más la
-ruta C+A en `assets-ca.js`: protagonista VRM anime y mundo GLB CC0 que se
+ruta C+A en `assets-ca.js`: protagonista VRM anime, mundo GLB CC0 (valle, aldea, Lago de la Luna y Templo Subterráneo
+completos, con texturas CC0 de Poly Haven) y
+personajes CC0 (enemigos, jefes, NPCs y Kitsu; Kaede VRM) que se
 cargan en caliente desde `assets/` (si un asset falla, queda el visual
 procedural clásico). Los modelos viajan como texto base64 (`.b64`) porque
 el conector de publicación a GitHub solo acepta UTF-8 (≤16 MiB en total,
 sin binarios); el navegador los decodifica antes de parsearlos. Licencias
-CC0 de los modelos en `LICENSES.md`; `tools/optimizar-vrm.py` regenera el
+CC0 de los modelos en `LICENSES.md`. La ronda 4 añade en el mismo
+`assets-ca.js` una capa VFX pooled (impactos, estelas de fuego/meteoro,
+columna de curación, motas ambientales por zona, viñeta direccional de
+daño) y el pulido de HUD/título/carga, todo procedural y sin tocar
+gameplay ni guardado (`?vfx=0` la desactiva); `tools/optimizar-vrm.py` regenera el
 VRM optimizado desde el original (luego se codifica a
 `assets/zeta.vrm.b64.part1 + zeta.vrm.b64.part2`). Se sirve como sitio estático.
 

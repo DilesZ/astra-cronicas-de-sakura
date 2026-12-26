@@ -14916,6 +14916,470 @@ window.__astraPerf={
 perfReady=true;
 perfApplyTier('inicio');
 
+
+/* ================================================================
+   GRÁFICOS-2 — bucle gráfico (2026-12-26)
+   Anime estilizado de alta calidad exprimiendo lo procedural:
+   cielo con sol/estrellas, grado de color por zona y hora, agua
+   con fresnel falso + espuma, materiales más ricos, acentos de
+   personaje fusionados (1 mesh por personaje) y VFX aditivos.
+   Presupuesto móvil duro: sin luces nuevas, sin pasadas extra,
+   sin bump nuevo, castShadow=false en todo lo nuevo, detalle por
+   shader/material compartido/fusión/culling por zona. Se inserta
+   tras la capa de rendimiento: lo nuevo no entra en su inventario
+   de casters/luces, así que nunca proyecta sombra ni añade luz.
+   ================================================================ */
+var G2={anim:[],zone:'valle',cssKey:'',sparkle:null,runeGlow:null};
+function g2Cull(obj,x,z,r){
+  registerCull(obj,x,z,r);
+  cullables[cullables.length-1].origR=r; /* perfApplyTier escala desde origR */
+}
+function g2Seed(seed){return function(){seed=(seed*1664525+1013904223)>>>0;return seed/4294967296;};}
+var g2rng=g2Seed(20261226);
+function g2rand(a,b){return a+g2rng()*(b-a);}
+
+/* ---------- 1. CIELO: degradado + disco solar + halo + estrellas ---------- */
+(function g2Sky(){
+  var old=sky.material;
+  var uni={
+    top:old.uniforms.top,mid:old.uniforms.mid,bot:old.uniforms.bot,
+    uSunDir:{value:new THREE.Vector3(-0.55,0.75,-0.4).normalize()},
+    uDusk:{value:0},uTime:{value:0}
+  };
+  sky.material=new THREE.ShaderMaterial({
+    side:THREE.BackSide,depthWrite:false,fog:false,uniforms:uni,
+    vertexShader:'varying vec3 vDir;void main(){vDir=position;'+
+      'gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
+    fragmentShader:[
+      'uniform vec3 top;uniform vec3 mid;uniform vec3 bot;',
+      'uniform vec3 uSunDir;uniform float uDusk;uniform float uTime;',
+      'varying vec3 vDir;',
+      'float hash(vec3 p){return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453);}',
+      'void main(){',
+      ' vec3 d=normalize(vDir);float h=d.y;',
+      ' vec3 c=h>0.16?mix(mid,top,pow(smoothstep(0.16,0.72,h),0.85))',
+      '              :mix(bot,mid,smoothstep(-0.10,0.16,h));',
+      /* banda rosa sakura pegada al horizonte */
+      ' float band=exp(-abs(h-0.015)*9.0);',
+      ' c+=vec3(0.98,0.55,0.62)*band*(0.09+0.28*uDusk);',
+      /* sol: disco + halo cálido (el sprite existente suma el resplandor) */
+      ' float sd=max(dot(d,normalize(uSunDir)),0.0);',
+      ' c+=vec3(1.0,0.82,0.55)*pow(sd,90.0)*0.55;',
+      ' c+=vec3(1.0,0.62,0.38)*pow(sd,7.0)*(0.13+0.30*uDusk);',
+      ' c+=vec3(1.0,0.95,0.85)*smoothstep(0.9993,0.9997,sd)*1.4;',
+      /* estrellas al atardecer, solo cenit */
+      ' vec3 cell=floor(d*90.0);',
+      ' float star=step(0.9985,hash(cell))*smoothstep(0.25,0.65,h);',
+      ' c+=vec3(0.85,0.90,1.0)*star*smoothstep(0.35,0.9,uDusk)*(0.55+0.45*sin(uTime*2.0+hash(cell+7.0)*40.0));',
+      ' gl_FragColor=vec4(c,1.0);}'
+    ].join('\n')
+  });
+  G2.skyUni=uni;
+})();
+
+/* ---------- 2. AGUA DEL LAGO: fresnel falso, normal procedural, espuma ---------- */
+(function g2Water(){
+  if(!lakeWaterMat)return;
+  lakeWaterMat.uniforms.uSunDir={value:new THREE.Vector3(-0.55,0.75,-0.4).normalize()};
+  lakeWaterMat.uniforms.uCamPos={value:new THREE.Vector3(0,8,60)};
+  lakeWaterMat.vertexShader=
+    'varying vec2 vUv;varying vec3 vWorld;'+
+    'void main(){vUv=uv;vec4 wp=modelMatrix*vec4(position,1.0);vWorld=wp.xyz;'+
+    'gl_Position=projectionMatrix*viewMatrix*wp;}';
+  lakeWaterMat.fragmentShader=[
+    'varying vec2 vUv;varying vec3 vWorld;',
+    'uniform float uTime;uniform float uDusk;',
+    'uniform vec3 uSunDir;uniform vec3 uCamPos;',
+    'void main(){',
+    ' vec2 c=vUv-0.5;float d=length(c)*2.0;',
+    ' vec2 p=vWorld.xz;',
+    /* normal procedural: suma de 3 ondas (derivada analítica barata) */
+    ' float t=uTime;',
+    ' vec2 grad=vec2(0.0);',
+    ' grad+=vec2(0.85,0.35)*cos(dot(p,vec2(0.85,0.35))*1.35+t*1.25)*0.055;',
+    ' grad+=vec2(-0.45,0.90)*cos(dot(p,vec2(-0.45,0.90))*2.30-t*1.70)*0.038;',
+    ' grad+=vec2(0.20,-0.98)*cos(dot(p,vec2(0.20,-0.98))*4.10+t*2.35)*0.022;',
+    ' vec3 N=normalize(vec3(-grad.x,1.0,-grad.y));',
+    ' vec3 V=normalize(uCamPos-vWorld);',
+    ' float ndv=max(dot(N,V),0.0);',
+    ' float fres=0.035+0.965*pow(1.0-ndv,5.0);',
+    ' vec3 deep=mix(vec3(0.020,0.20,0.40),vec3(0.020,0.09,0.28),uDusk);',
+    ' vec3 shal=mix(vec3(0.13,0.55,0.72),vec3(0.10,0.30,0.55),uDusk);',
+    ' vec3 body=mix(deep,shal,clamp(d*0.75+grad.x*2.2,0.0,1.0));',
+    /* reflejo falso del cielo: rosa sakura de día, violeta al caer el sol */
+    ' vec3 skyRef=mix(vec3(0.62,0.78,0.96),vec3(0.98,0.58,0.55),uDusk*0.85);',
+    ' vec3 col=mix(body,skyRef,clamp(fres*1.15,0.0,0.88));',
+    /* destello del sol (specular duro, estilo anime) */
+    ' vec3 H=normalize(V+normalize(uSunDir));',
+    ' float spec=pow(max(dot(N,H),0.0),140.0);',
+    ' col+=vec3(1.0,0.85,0.60)*spec*(1.1-uDusk*0.45);',
+    ' col+=vec3(1.0,0.75,0.55)*pow(max(dot(N,H),0.0),18.0)*0.10;',
+    /* estela de luna al atardecer */
+    ' float streak=exp(-abs(vUv.x-0.36)*15.0)*smoothstep(0.12,0.95,vUv.y)*uDusk;',
+    ' float sparkle=step(0.965,sin(p.x*7.3+t*2.6)*sin(p.y*6.1-t*2.1));',
+    ' col+=vec3(0.78,0.90,1.0)*(streak*(0.34+sparkle*0.55));',
+    /* espuma de orilla animada */
+    ' float foamBand=smoothstep(0.885,0.965,d)*(1.0-smoothstep(0.985,1.0,d));',
+    ' float foamN=0.5+0.5*sin(atan(c.y,c.x)*46.0+t*1.8+sin(d*40.0-t*2.4)*2.2);',
+    ' float foam=foamBand*smoothstep(0.35,0.85,foamN);',
+    ' col=mix(col,vec3(0.94,0.98,1.0),foam*0.75);',
+    ' float alpha=0.94-smoothstep(0.965,1.0,d)*0.42;',
+    ' gl_FragColor=vec4(col,alpha);}'
+  ].join('\n');
+  lakeWaterMat.needsUpdate=true;
+})();
+
+/* ---------- 3. MATERIALES: color más rico sin draw calls ---------- */
+(function g2Materials(){
+  var seen=new Set(),hsl={};
+  scene.traverse(function(o){
+    if(!o.isMesh||!o.material)return;
+    var mats=Array.isArray(o.material)?o.material:[o.material];
+    mats.forEach(function(m){
+      if(!m||seen.has(m))return;seen.add(m);
+      if(!(m.isMeshStandardMaterial||m.isMeshToonMaterial))return;
+      if(m.transparent||!m.color)return;
+      /* montañas: material vertexColors sin niebla -> velo azul-violeta */
+      if(m.vertexColors&&m.fog===false){m.color.set(0xb9c6ee);return;}
+      if(m.vertexColors)return; /* suelo: se retinta por vértice abajo */
+      m.color.getHSL(hsl);
+      if(hsl.s>0.32&&hsl.l>0.20&&hsl.l<0.78){
+        m.color.offsetHSL(0,0.045,-0.014); /* saturación anime */
+      }
+    });
+  });
+  /* suelo: verdes menos neón, más profundos (color por vértice) */
+  scene.traverse(function(o){
+    if(o.isMesh&&o.geometry&&o.geometry.type==='PlaneGeometry'&&
+       o.geometry.parameters&&o.geometry.parameters.width>=200&&
+       o.geometry.attributes.color){
+      var col=o.geometry.attributes.color;
+      for(var i=0;i<col.count;i++){
+        var r=col.getX(i),g=col.getY(i),b=col.getZ(i);
+        if(g>r&&g>b){col.setXYZ(i,r*0.87,g*0.945,b*0.85);}
+      }
+      col.needsUpdate=true;
+    }
+  });
+  /* sakuras con volumen: emisivo más presente; pinos y troncos con contraste */
+  if(typeof sakuraMats!=='undefined')sakuraMats.forEach(function(m){
+    m.emissiveIntensity=0.40;m.color.offsetHSL(0,0.03,-0.02);
+  });
+  if(typeof pineMat!=='undefined'){pineMat.emissive=new THREE.Color(0x0d3a1e);pineMat.emissiveIntensity=0.4;}
+  if(typeof pineMat2!=='undefined'){pineMat2.emissive=new THREE.Color(0x12401f);pineMat2.emissiveIntensity=0.4;}
+  if(typeof trunkMat!=='undefined')trunkMat.color.offsetHSL(0,0.06,-0.05);
+  /* estanque y cascadas: brillo de agua */
+  scene.traverse(function(o){
+    if(o.isMesh&&o.material&&o.material.isMeshStandardMaterial&&
+       o.material.color&&o.material.color.getHex()===0x2e9fd8){
+      o.material.emissive=new THREE.Color(0x0a4a6e);
+      o.material.emissiveIntensity=0.55;o.material.roughness=0.08;
+    }
+  });
+  if(typeof waterfallMats!=='undefined')waterfallMats.forEach(function(m){
+    if(m&&m.emissive){m.emissive=new THREE.Color(0x155e86);m.emissiveIntensity=0.5;}
+  });
+  /* sombras: sesgo normal para quitar acne sin coste */
+  sun.shadow.normalBias=0.025;
+  if(sun.shadow.radius!==undefined)sun.shadow.radius=3;
+})();
+
+/* ---------- 4. PERSONAJES: acentos fusionados + ojos + identidad ---------- */
+(function g2Characters(){
+  /* Zeta: cara — iris con degradado, brillo grande, rubor suave */
+  var face=[];
+  [-1,1].forEach(function(s){
+    face.push({geo:dSph(0.040,10,8),color:0x7dd3fc,pos:[s*0.168,-0.028,0.408],scale:[0.85,0.95,0.35]});
+    face.push({geo:dSph(0.021,8,6),color:0xffffff,pos:[s*0.148,0.062,0.428]});
+    face.push({geo:dTor(0.082,0.013,Math.PI*0.55),color:0x101016,
+      pos:[s*0.168,0.052,0.400],rot:[0.10,s*0.10,-0.55-s*0.35],scale:[0.95,1.30,0.55]});
+  });
+  /* rubor suave (opaco pálido: se fusiona con la cara, 1 solo mesh) */
+  [-1,1].forEach(function(s){
+    face.push({geo:dSph(0.062,10,8),color:0xe58a76,pos:[s*0.265,-0.155,0.330],scale:[1,0.62,0.30]});
+  });
+  /* pelo con brillo anisotrópico falso (mechones claros en el borde) */
+  [[-0.46,0.42,0.02,0.85],[0.47,0.44,0.0,-0.85],[-0.30,0.78,-0.10,0.45],
+   [0.32,0.80,-0.12,-0.45],[0,0.95,-0.18,0.05],[-0.52,0.05,-0.10,1.05],[0.53,0.06,-0.10,-1.05]
+  ].forEach(function(p){
+    face.push({geo:dCone(0.055,0.52,6),color:0x767ea6,pos:[p[0],p[1],p[2]],
+      rot:[-0.18,0,p[3]],scale:[1,1,0.42]});
+  });
+  var faceMesh=dMerge(hero.head,face,{basic:true});
+  faceMesh.castShadow=false;
+  /* Zeta: cuerpo — ribete del cuello y cordón dorado del obi.
+     Va al pivote de torso de ANIM (y-1.32) para heredar torsión. */
+  var torsoParent=(typeof ANIM!=='undefined'&&ANIM.torso)?ANIM.torso:hero.group;
+  var ty=(torsoParent===hero.group)?0:-1.32;
+  var body=dMerge(torsoParent,[
+    {geo:dBox(0.055,0.52,0.03),color:0xf3ead8,pos:[-0.17,1.80+ty,0.335],rot:[0.06,0.28,0.52]},
+    {geo:dBox(0.055,0.52,0.03),color:0xf3ead8,pos:[0.17,1.80+ty,0.335],rot:[0.06,-0.28,-0.52]},
+    {geo:dTor(0.455,0.022),color:0xd9a441,pos:[0,1.335+ty,0],rot:[Math.PI/2,0,0],scale:[1,0.80,1]},
+    {geo:dSph(0.055,8,6),color:0xffd166,pos:[0,1.335+ty,0.385]},
+    {geo:dBox(0.05,0.30,0.025),color:0xc22e2e,pos:[-0.30,1.16+ty,0.32],rot:[0.25,0,-0.45]}
+  ],{rim:0xffc98a,rimAmt:0.35});
+  body.castShadow=false;
+
+  function accent(group,parts,opts){
+    if(!group)return null;
+    var m=dMerge(group,parts,opts||{rim:0xffc98a,rimAmt:0.4});
+    m.castShadow=false;return m;
+  }
+  /* Yuna: bajo dorado y lazo */
+  accent(npc.group,[
+    {geo:dTor(0.60,0.035),color:0xd9a441,pos:[0,0.30,0],rot:[Math.PI/2,0,0]},
+    {geo:dSph(0.09,8,6),color:0xff8fb8,pos:[-0.16,1.46,-0.34],scale:[1.25,0.7,0.5]},
+    {geo:dSph(0.09,8,6),color:0xff8fb8,pos:[0.16,1.46,-0.34],scale:[1.25,0.7,0.5]},
+    {geo:dSph(0.05,8,6),color:0xffd166,pos:[0,1.46,-0.38]}
+  ],{rim:0xffd9a0,rimAmt:0.4});
+  /* Ren: correa y bolsillo de hierbas brillante */
+  accent(ren.group,[
+    {geo:dBox(0.07,0.85,0.03),color:0x5b3a22,pos:[0,1.62,0.34],rot:[0,0,0.62]},
+    {geo:dBox(0.26,0.30,0.10),color:0x2f7d46,pos:[0.34,1.18,0.26],rot:[0,0.3,0]},
+    {geo:dSph(0.055,8,6),color:0xa7f3c9,pos:[0.34,1.36,0.30]}
+  ],{rim:0xa7f3c9,rimAmt:0.35});
+  /* Goro: ribete del delantal y banda del martillo */
+  accent(goro.group,[
+    {geo:dBox(0.62,0.07,0.04),color:0xd9a441,pos:[0,0.86,0.40]},
+    {geo:dTor(0.30,0.03),color:0xffa62b,pos:[0,1.52,0],rot:[Math.PI/2,0,0],scale:[1,0.85,1]}
+  ],{rim:0xffa62b,rimAmt:0.4});
+  /* Kitsu: cascabel dorado y puntas con brillo */
+  accent(companionParts.group,[
+    {geo:dSph(0.07,9,7),color:0xffd166,pos:[0,0.78,0.42]},
+    {geo:dTor(0.20,0.028),color:0xc22e2e,pos:[0,0.86,0.30],rot:[Math.PI/2.4,0,0]}
+  ],{rim:0xffc98a,rimAmt:0.5});
+  /* Kaede: ribete dorado de cintura y flor mayor */
+  if(typeof kaede!=='undefined'&&kaede)accent(kaede.parts.group,[
+    {geo:dTor(0.42,0.028),color:0xd9a441,pos:[0,1.30,0],rot:[Math.PI/2,0,0],scale:[1,0.82,1]},
+    {geo:dSph(0.075,8,6),color:0xff8fb8,pos:[0.34,2.52,0.10],scale:[1,0.65,1]},
+    {geo:dSph(0.04,8,6),color:0xffd166,pos:[0.34,2.56,0.14]}
+  ],{rim:0xf59e0b,rimAmt:0.45});
+  /* Oni: puntas de cuerno doradas y gema del cinturón (emisivo básico) */
+  if(typeof boss!=='undefined'&&boss){
+    var oni=accent(boss.parts.group,[
+      {geo:new THREE.OctahedronGeometry(0.17,0),color:0xffd166,pos:[0,1.70,0.86],scale:[1,1.5,0.55]},
+      {geo:dTor(0.96,0.045),color:0xff6b4a,pos:[0,1.52,0],rot:[Math.PI/2,0,0],scale:[1,0.85,1]}
+    ],{basic:true});
+    if(oni)oni.material.transparent=false;
+  }
+  /* Guardián: runas emisivas en pecho y hombros */
+  if(typeof guardian!=='undefined'&&guardian){
+    accent(guardian.parts.group,[
+      {geo:new THREE.OctahedronGeometry(0.15,0),color:0xe9d5ff,pos:[0,2.48,0.86],scale:[1,1.7,0.5]},
+      {geo:new THREE.OctahedronGeometry(0.10,0),color:0xc084fc,pos:[-1.02,3.10,0.30],scale:[1,1.8,0.6]},
+      {geo:new THREE.OctahedronGeometry(0.10,0),color:0xc084fc,pos:[1.02,3.10,0.30],scale:[1,1.8,0.6]}
+    ],{basic:true});
+  }
+  /* enemigos: identidad por material (0 calls) + anillo de aviso por tipo */
+  var TELE={slime:0x4ade80,slimePink:0xff7ab8,goblin:0xa3e635,mage:0xc084fc,
+    cultista:0xff416c,wolf:0x67e8f9,arquero:0xff416c,espirituLago:0x38bdf8,
+    esqueleto:0xc9b8ff,sombra:0xa855f7,boss:0xef4444,guardian:0xc084fc,duelista:0xf59e0b};
+  function g2Enemy(e){
+    if(!e||e._g2)return;e._g2=true;
+    if(e.teleRing&&TELE[e.type])e.teleRing.material.color.set(TELE[e.type]);
+    [e.parts.bodyMat,e.parts.skinMat].forEach(function(m){
+      if(m&&m.emissive&&m.color&&m.emissive.getHex()===0){
+        m.emissive.copy(m.color).multiplyScalar(0.14);
+        if(m.emissiveIntensity==null||m.emissiveIntensity===1)m.emissiveIntensity=0.55;
+      }
+    });
+  }
+  enemies.forEach(g2Enemy);
+  var origSpawn=spawnEnemy;
+  spawnEnemy=function(type,x,z){
+    var e=origSpawn(type,x,z);
+    try{g2Enemy(e);}catch(err){}
+    return e;
+  };
+  G2.enemy=g2Enemy;
+})();
+
+/* ---------- 5. ESCENARIO: drifts de pétalos, destellos, runas (fusionado) ---------- */
+(function g2Scenario(){
+  function drifts(cx,cz,spread,count,colors,avoidPath){
+    var parts=[];
+    for(var i=0;i<count;i++){
+      var x=cx+g2rand(-spread,spread),z=cz+g2rand(-spread,spread);
+      if(avoidPath&&Math.abs(x-Math.sin(z*0.16)*1.1)<1.5)continue;
+      parts.push({geo:new THREE.CircleGeometry(g2rand(0.35,0.95),9),
+        color:colors[i%colors.length],
+        pos:[x,groundH(x,z)+0.045,z],rot:[-Math.PI/2,0,g2rand(0,3.1)],
+        scale:[1,g2rand(0.55,0.85),1]});
+    }
+    var m=dMerge(scene,parts,{basic:true,transparent:true,opacity:0.34,
+      depthWrite:false,side:THREE.DoubleSide});
+    m.castShadow=false;m.receiveShadow=false;m.renderOrder=1;
+    m.material.polygonOffset=true;m.material.polygonOffsetFactor=-2;
+    g2Cull(m,cx,cz,spread+46);
+    return m;
+  }
+  /* valle: pétalos acumulados junto al camino y el santuario */
+  drifts(0,8,20,90,[0xff9ec4,0xff8fb8,0xf7b8d0,0xff7ab0],true);
+  /* aldea: sin drifts (la plaza ya es rica y es la zona con más calls) */
+  /* lago: destellos sobre el agua (aditivos, pulso suave) */
+  var sparks=[];
+  for(var i=0;i<46;i++){
+    var a=g2rand(0,Math.PI*2),r=g2rand(2.5,11.8);
+    var x=LAKE.x+Math.cos(a)*r,z=LAKE.z+Math.sin(a)*r;
+    if(x>-76&&Math.abs(z-LAKE.dockZ)<2.4)continue;
+    sparks.push({geo:new THREE.CircleGeometry(g2rand(0.14,0.42),8),
+      color:i%3?0xbfe9ff:0xffd9ec,pos:[x,LAKE.waterY+0.055,z],
+      rot:[-Math.PI/2,0,g2rand(0,3.1)],scale:[1.9,0.5,1]});
+  }
+  var sparkMesh=dMerge(scene,sparks,{basic:true,transparent:true,opacity:0.34,
+    depthWrite:false,side:THREE.DoubleSide});
+  sparkMesh.castShadow=false;sparkMesh.receiveShadow=false;sparkMesh.renderOrder=3;
+  sparkMesh.material.blending=THREE.AdditiveBlending;
+  g2Cull(sparkMesh,LAKE.x,LAKE.z,52);
+  G2.sparkle=sparkMesh;
+  /* templo: anillos rúnicos emisivos + haces de luz tenues */
+  var runes=[];
+  [[0,DUNGEON.z+14,2.1,0x67e8f9],[0,DUNGEON.z+2.5,3.1,0xc084fc],
+   [0,DUNGEON.z-13,3.6,0xa855f7]].forEach(function(rg){
+    runes.push({geo:dTor(rg[2],0.045),color:rg[3],pos:[rg[0],0.07,rg[1]],
+      rot:[Math.PI/2,0,0]});
+    runes.push({geo:dTor(rg[2]*0.72,0.03),color:0xe9d5ff,pos:[rg[0],0.07,rg[1]],
+      rot:[Math.PI/2,0,0]});
+    for(var k=0;k<8;k++){
+      var ka=k/8*Math.PI*2;
+      runes.push({geo:new THREE.OctahedronGeometry(0.09,0),color:rg[3],
+        pos:[rg[0]+Math.cos(ka)*rg[2]*0.86,0.10,rg[1]+Math.sin(ka)*rg[2]*0.86],
+        scale:[1,0.55,1]});
+    }
+  });
+  var runeMesh=dMerge(scene,runes,{basic:true,transparent:true,opacity:0.8,depthWrite:false});
+  runeMesh.castShadow=false;runeMesh.receiveShadow=false;runeMesh.renderOrder=2;
+  runeMesh.material.blending=THREE.AdditiveBlending;
+  g2Cull(runeMesh,0,DUNGEON.z,58);
+  G2.runeGlow=runeMesh;
+  var shafts=[];
+  [[-4.5,DUNGEON.z+2.5],[4.5,DUNGEON.z+2.5],[0,DUNGEON.z-13]].forEach(function(sp){
+    shafts.push({geo:new THREE.ConeGeometry(1.7,7.5,12,1,true),color:0x9a7fd0,
+      pos:[sp[0],3.9,sp[1]],rot:[Math.PI,0,0]});
+  });
+  var shaftMesh=dMerge(scene,shafts,{basic:true,transparent:true,opacity:0.055,
+    depthWrite:false,side:THREE.DoubleSide});
+  shaftMesh.castShadow=false;shaftMesh.receiveShadow=false;shaftMesh.renderOrder=4;
+  shaftMesh.material.blending=THREE.AdditiveBlending;
+  g2Cull(shaftMesh,0,DUNGEON.z,58);
+  /* solo escritorio/M2: los haces son overdraw transparente */
+  G2.shafts=shaftMesh;
+})();
+
+/* ---------- 6. VFX: aditivos y partículas con más presencia ---------- */
+(function g2Vfx(){
+  if(typeof points!=='undefined'&&points.material){
+    points.material.size=0.30;points.material.opacity=1;
+  }
+  if(typeof petals!=='undefined'&&petals.material){
+    petals.material.size=0.27;petals.material.opacity=0.92;
+  }
+  if(typeof leaves!=='undefined'&&leaves.material){
+    leaves.material.size=0.24;leaves.material.opacity=0.9;
+  }
+  if(typeof fireflyMat!=='undefined'&&fireflyMat)fireflyMat.size=0.36;
+  if(typeof ANIM!=='undefined'&&ANIM.smears)ANIM.smears.forEach(function(sm){
+    if(sm.mat){sm.mat.blending=THREE.AdditiveBlending;sm.mat.transparent=true;}
+  });
+  var origRing=spawnRing;
+  spawnRing=function(x,y,z,color,maxR,dur){
+    origRing(x,y,z,color,maxR,dur);
+    var r=rings[rings.length-1];
+    if(r&&r.mesh&&r.mesh.material){
+      r.mesh.material.blending=THREE.AdditiveBlending;
+      r.mesh.material.opacity=Math.min(1,r.mesh.material.opacity*1.12);
+    }
+  };
+  var origSlash=spawnSlash;
+  spawnSlash=function(stage,mv){
+    var before=slashes.length;
+    origSlash(stage,mv);
+    for(var i=before;i<slashes.length;i++){
+      var m=slashes[i].mesh;
+      if(m&&m.material){
+        m.material.blending=THREE.AdditiveBlending;
+        m.material.depthWrite=false;
+      }
+    }
+  };
+})();
+
+/* ---------- 7. GRADO POR ZONA + HORA (envuelve el ciclo de día) ---------- */
+(function g2Grade(){
+  var ZONES={
+    valle:{exp:1.035,fill:0xffc7dd,fillI:0.55,fogDay:0xf3c3d2,fogDusk:0x8a5f8e,
+      hemiGnd:0x5d7a44,css:'rgba(255,183,213,0.10)',vig:'rgba(56,20,64,0.22)'},
+    aldea:{exp:1.025,fill:0xffd9a0,fillI:0.58,fogDay:0xf0d3ac,fogDusk:0x7d5a78,
+      hemiGnd:0x66743c,css:'rgba(255,205,140,0.10)',vig:'rgba(64,36,16,0.22)'},
+    lago:{exp:1.05,fill:0xa8dcff,fillI:0.52,fogDay:0xb9dcf0,fogDusk:0x5f6fa8,
+      hemiGnd:0x3d6a55,css:'rgba(140,210,255,0.09)',vig:'rgba(16,32,72,0.24)'},
+    templo:{exp:1.10,fill:0xc084fc,fillI:0.22,fogDay:0x171233,fogDusk:0x171233,
+      hemiGnd:0x2a2138,css:'rgba(150,110,255,0.07)',vig:'rgba(8,4,28,0.34)'}
+  };
+  var cDay=new THREE.Color(),cDusk=new THREE.Color(),cTmp=new THREE.Color(),vTmp=new THREE.Vector3();
+  var gradeEl=document.getElementById('animeGrade');
+  var origDay=updateDayCycle;
+  updateDayCycle=function(dt){
+    origDay(dt);
+    var zone=state.inDungeon?'templo':(state.zone||'valle');
+    var Z=ZONES[zone]||ZONES.valle;
+    G2.zone=zone;
+    var dusk=state.dusk||0;
+    /* exposición y contraste por zona (el ciclo ya fijó la base) */
+    renderer.toneMappingExposure*=Z.exp;
+    if(!state.inDungeon){
+      sun.intensity*=1.06;          /* clave más cinematográfica */
+      hemi.intensity*=0.96;         /* bandas cel más marcadas */
+      hemi.groundColor.lerp(cTmp.set(Z.hemiGnd),0.55);
+      fill.color.set(Z.fill);
+      fill.intensity=Z.fillI*(1-dusk*0.42);
+      /* niebla = color del horizonte de la zona (detailTick la persigue) */
+      cDay.set(Z.fogDay);cDusk.set(Z.fogDusk);
+      cTmp.copy(cDay).lerp(cDusk,dusk);
+      if(typeof ZONE_FOG!=='undefined'&&ZONE_FOG[zone])ZONE_FOG[zone].copy(cTmp);
+      scene.fog.color.lerp(cTmp,0.45);
+    }else{
+      fill.color.set(Z.fill);fill.intensity=Z.fillI;
+      sun.intensity=Math.max(sun.intensity,0.26);
+      hemi.intensity=Math.max(hemi.intensity,0.56);
+    }
+    /* cielo y sol siguen a la cámara (aldea/lago ya no quedan descentrados) */
+    sky.position.copy(camera.position);
+    if(G2.skyUni){
+      G2.skyUni.uDusk.value=dusk;
+      G2.skyUni.uTime.value=state.time;
+      G2.skyUni.uSunDir.value.copy(sunOffset).normalize();
+    }
+    if(typeof sunSprite!=='undefined'&&sunSprite){
+      sunSprite.position.copy(camera.position)
+        .addScaledVector(vTmp.copy(sunOffset).normalize(),255);
+    }
+    if(lakeWaterMat&&lakeWaterMat.uniforms.uSunDir){
+      lakeWaterMat.uniforms.uSunDir.value.copy(sunOffset).normalize();
+      lakeWaterMat.uniforms.uCamPos.value.copy(camera.position);
+    }
+    /* pulso de destellos del lago y runas del templo */
+    if(G2.sparkle)G2.sparkle.material.opacity=
+      (0.13+dusk*0.26)*(0.75+0.25*Math.sin(state.time*2.3));
+    if(G2.runeGlow)G2.runeGlow.material.opacity=0.45+0.18*Math.sin(state.time*2.6);
+    if(G2.shafts){
+      var tier=(window.__astraPerf&&window.__astraPerf.snapshot)?
+        window.__astraPerf.snapshot().tier:null;
+      G2.shafts.visible=!!state.inDungeon&&(!perfIsMobile||tier==='M2');
+    }
+    /* grado CSS por zona/hora: solo escritorio (móvil sin capas extra) */
+    if(gradeEl&&!perfIsMobile){
+      var key=zone+'-'+Math.round(dusk*4);
+      if(key!==G2.cssKey){
+        G2.cssKey=key;
+        gradeEl.style.background=
+          'radial-gradient(ellipse at 50% 40%,'+Z.css+' 0%,rgba(0,0,0,0) 48%,'+Z.vig+' 100%)';
+      }
+    }
+  };
+})();
+window.__astraGraficos2=G2;
+
 /* ================= bucle principal ================= */
 var clock=new THREE.Clock(),mmTimer=0,hudTimer=0;
 function animate(){

@@ -932,7 +932,7 @@
 
   <div id="hint">
     <b>WASD</b> moverse · <b>ratón</b> arrastrar cámara · <b>rueda</b> zoom · <b>clic / J</b> atacar (autofija al enemigo más cercano)<br>
-    <b>Combo DMC:</b> pulsa seguido = rápido · espera un instante tras el golpe y pulsa = ruta pesada · <b>mantén J/clic</b> = embestida cargada · hacia el enemigo+atacar = estocada · alejándote+atacar = lanzador · en el aire: 3 cortes + caída<br>
+    <b>Combo DMC:</b> pulsa seguido = rápido · espera un instante tras el golpe y pulsa = ruta pesada · <b>mantén J/clic</b> = embestida cargada · hacia el enemigo+atacar = estocada · alejándote+atacar = lanzador · en el aire: 3 cortes + caída · tras conectar el filo, <b>Shift/Espacio cancelan</b> (en el aire, Espacio junto al enemigo = jump-cancel)<br>
     <b>Tab</b> fijar objetivo · <b>K</b> fuego · <b>L</b> curar · <b>Shift</b> esquivar · <b>Espacio</b> saltar · <b>U</b> meteoro · <b>H</b> poción · <b>F</b> interactuar / recoger / pescar / descansar y cocinar en hogueras · <b>I</b> mochila y equipo · <b>M</b> registro de misiones · <b>B</b> árbol de habilidades · <b>Esc/P</b> pausa y ajustes<br>
     En los diálogos: <b>flechas / WASD</b> elegir respuesta · <b>Enter</b> confirmar · <b>Esc</b> cerrar
   </div>
@@ -974,7 +974,7 @@
       <button class="bigBtn altBtn" id="btnStartSettings">Ajustes</button>
       <details class="howto">
         <summary>Cómo jugar</summary>
-        <div class="howtoBody">Joystick izquierdo para moverte · desliza para girar la cámara · pellizca con dos dedos para el zoom. Abajo a la derecha: atacar, fuego, esquiva, curar, meteoro, poción y fijar objetivo. Al atacar, Zeta se autofija al enemigo más cercano. Combo estilo Devil May Cry: toca ATACAR seguido para la Danza Sakura rápida; espera un instante tras un golpe y toca para las rutas pesadas (Remate Cargado, Estocada Relámpago, Martillo de Astra); mantén ATACAR pulsado para la embestida cargada; joystick hacia el enemigo + ATACAR = estocada, alejándote = lanzador que eleva; en el aire encadena 3 cortes y la caída rematadora. Variar de ruta sube tu estilo D-S. El botón dorado sirve para hablar, abrir cofres, leer carteles, descansar y cocinar en hogueras, mejorar equipo con Goro o pescar en el muelle del Lago de la Luna. Toca la misión o el minimapa para ampliarlos. La partida se guarda sola en hogueras, al subir de nivel, al avanzar la misión y al comprar.</div>
+        <div class="howtoBody">Joystick izquierdo para moverte · desliza para girar la cámara · pellizca con dos dedos para el zoom. Abajo a la derecha: atacar, fuego, esquiva, curar, meteoro, poción y fijar objetivo. Al atacar, Zeta se autofija al enemigo más cercano. Combo estilo Devil May Cry: toca ATACAR seguido para la Danza Sakura rápida; espera un instante tras un golpe y toca para las rutas pesadas (Remate Cargado, Estocada Relámpago, Martillo de Astra); mantén ATACAR pulsado para la embestida cargada; joystick hacia el enemigo + ATACAR = estocada, alejándote = lanzador que eleva; en el aire encadena 3 cortes y la caída rematadora; el lanzador eleva a los enemigos ligeros y los cortes aéreos los mantienen en el aire (juggling), y tras conectar un golpe la esquiva cancela la recuperación. Variar de ruta sube tu estilo D-S. El botón dorado sirve para hablar, abrir cofres, leer carteles, descansar y cocinar en hogueras, mejorar equipo con Goro o pescar en el muelle del Lago de la Luna. Toca la misión o el minimapa para ampliarlos. La partida se guarda sola en hogueras, al subir de nivel, al avanzar la misión y al comprar.</div>
       </details>
     </div>
     <div class="confirmBox hidden" id="confirmNew" role="alertdialog" aria-label="Confirmar nueva partida">
@@ -4994,6 +4994,7 @@ var player={
   atkKind:'',atkAnimDur:0.32,comboStep:0,comboPath:'',routeName:'',lastRoute:'',swingEndAt:-9,
   pendingHit:null,charging:false,chargeT:0,chargeFxT:0,chargeReady:false,
   airStep:0,airChain:false,slamming:false,stylePts:0,styleT:0,lungeSpeed:11,
+  cancelAt:0,cancelOpen:false,bufferedCancel:null,cancelCount:0,jumpCancels:0,
   fireCd:0,healCd:0,dashCd:0,ultCd:0,dashT:0,dashDir:new THREE.Vector3(),dodgeIframes:0,ghostT:0,
   lungeT:0,lungeDir:new THREE.Vector3(),lungeTarget:null,
   iframes:0,hurtT:0,walkPhase:0,moving:false,
@@ -8053,7 +8054,7 @@ function startSwing(moveId,target){
     }
   }
   if(mv.slam){player.velY=Math.min(player.velY,-13);player.slamming=true;}
-  if(mv.launch){player.velY=5.4;player.grounded=false;player.airStep=0;player.airChain=true;}
+  if(mv.launch){player.velY=6.0;player.grounded=false;player.airStep=0;player.airChain=true;}
   if(mv.air&&player.velY<1.4)player.velY=1.4; /* flotar un instante al golpear en el aire */
   SFX.swing();
   if(mv.weight>=3)tone(196,0.3,'sawtooth',0.07,98);
@@ -8068,6 +8069,13 @@ function startSwing(moveId,target){
   burst(fx,player.pos.y+1.5,fz,mv.color,mv.weight>=3?16:7,2.6,0.35,0.4,-1);
   if(typeof heroFace==='function')heroFace('attack',mv.anim+0.12);
   player.pendingHit={t:Math.max(mv.hitAt,(player.lungeT||0)*0.78),move:moveId};
+  /* DMC-2 fase 4: ventana de cancel clara. Durante la anticipacion el
+     golpe es un compromiso (esquiva/salto se bufferizan); la ventana
+     abre justo tras conectar el filo (+0,04 ligero / +0,08 medio /
+     +0,16 remate) y desde ahi esquiva y salto cancelan al instante. */
+  player.cancelAt=state.time+player.pendingHit.t+
+    (mv.weight>=3?0.16:(mv.weight===2?0.08:0.04));
+  player.cancelOpen=false;player.bufferedCancel=null;
   updateComboHUD(false);
 }
 function doHit(moveId){
@@ -8089,13 +8097,17 @@ function doHit(moveId){
       rand(0.88,1.15)*(crit?fxAtk.critMult:1));
     registerComboHit();
     var killed=damageEnemy(e,dmg,crit,player.facing,
-      {source:'katana',kbMult:mv.kb,launch:!!mv.launch,airHit:!!mv.air});
+      {source:'katana',kbMult:mv.kb,launch:!!mv.launch,airHit:!!mv.air,
+       weight:mv.weight,slam:!!mv.slam,finisher:!!mv.finisher});
     if(killed)anyKill=true;
     hitAny=true;anyCrit=anyCrit||crit;hitPos=e.pos;
     burst(e.pos.x,e.pos.y+1.15,e.pos.z,crit?0xffd166:mv.color,
       mv.weight>=3?22:(crit?18:11),3.6,0.45,1.7,-7);
   });
   if(hitAny){
+    /* golpe aereo conectado: Zeta se sostiene a la altura del enemigo
+       (juggling DMC: el filo hace de escalon, sin cambiar timings) */
+    if(mv.air&&!player.grounded)player.velY=Math.max(player.velY,2.4);
     addStyle(5+(mv.finisher?7:mv.weight*2));
     if(mv.route){
       if(player.lastRoute===mv.route)addStyle(-9); /* repetir ruta baja el estilo */
@@ -8110,8 +8122,11 @@ function doHit(moveId){
         Math.sin(player.facing),Math.cos(player.facing));
       if(!reduced)state.fovKick=Math.max(state.fovKick,mv.weight>=3?3.0:2.4);
       if(hitPos)spawnRing(hitPos.x,hitPos.y+0.25,hitPos.z,mv.color,2.6,0.45);
-    }else if(mv.weight===2){doHitStop(0.06);
+    }else if(mv.launch){doHitStop(0.09); /* el lanzador pesa */
+      addShakeDir(0.20,Math.sin(player.facing),Math.cos(player.facing));}
+    else if(mv.weight===2){doHitStop(0.06);
       addShakeDir(0.17,Math.sin(player.facing),Math.cos(player.facing));}
+    else if(mv.air){doHitStop(0.05);addShake(0.10);}
     else{doHitStop(0.04);addShake(0.09);}
     if(mv.slam){
       spawnRing(player.pos.x,player.pos.y+0.2,player.pos.z,0xffa62b,4.4,0.6);
@@ -8258,10 +8273,23 @@ function castUlt(){
   }
   updateHUD();
 }
-function dash(){
+/* DMC-2 fase 4: ¿estamos en la anticipacion de un golpe? Entonces
+   esquiva/salto no cancelan aun: quedan bufferizados y salen en
+   cuanto abre la ventana (tras conectar el filo). Fuera de golpe,
+   o con la ventana abierta, cancelan al instante como siempre. */
+function cancelBuffered(kind){
+  if(player.atkAnim>0&&state.time<(player.cancelAt||0)){
+    player.bufferedCancel=kind;
+    return true;
+  }
+  return false;
+}
+function dash(force){
   if(state.paused)return;
   if(typeof fishing!=='undefined'&&fishing.phase!=='idle')cancelFishing();
   if(player.dashCd>0)return;
+  if(!force&&cancelBuffered('dash'))return;
+  if(player.atkAnim>0)player.cancelCount=(player.cancelCount||0)+1;
   /* cancelar el golpe en curso con la esquiva (el combo puede seguir) */
   player.pendingHit=null;player.charging=false;player.chargeReady=false;
   $('btnAtk').classList.remove('charging');
@@ -8286,9 +8314,34 @@ function dash(){
   spawnRing(player.pos.x,player.pos.y+0.18,player.pos.z,0x67e8f9,1.6,0.4);
   burst(player.pos.x,player.pos.y+1,player.pos.z,0x7dd3fc,14,2.6,0.4,0.5,0);
 }
-function jump(){
+function jump(force){
   if(state.paused)return;
-  if(!player.grounded)return;
+  if(!force&&cancelBuffered('jump'))return;
+  if(!player.grounded){
+    /* jump-cancel DMC: en el aire, junto a un enemigo y con la
+       ventana abierta, Zeta se apoya en el enemigo y relanza la
+       cadena aerea (el enemigo pesado ni se inmuta: solo Zeta sube) */
+    var jt=effectiveTarget();
+    if((player.atkAnim>0||player.airStep>0||
+        state.time-(player.lastSwing||-9)<0.55)&&
+       jt&&!jt.dead&&dist2D(player.pos,jt.pos)<3.4){
+      player.pendingHit=null;player.charging=false;player.chargeReady=false;
+      $('btnAtk').classList.remove('charging');
+      if(player.atkCd>0.06)player.atkCd=0.06;
+      player.airStep=0;player.airChain=true;player.slamming=false;
+      player.velY=7.0;
+      player.jumpCancels=(player.jumpCancels||0)+1;
+      player.cancelCount=(player.cancelCount||0)+1;
+      if(jt.type!=='boss'&&jt.type!=='guardian'&&jt.type!=='duelista')
+        jt.airVy=Math.min(jt.airVy||0,0.5); /* el apoyo lo hunde un poco */
+      spawnRing(player.pos.x,player.pos.y+0.15,player.pos.z,0xffb7d5,1.5,0.35);
+      burst(player.pos.x,player.pos.y+0.3,player.pos.z,0xffb7d5,10,2.2,0.4,0.6,-2);
+      tone(880,0.14,'triangle',0.07,1320);SFX.jump();
+      if(ANIM.hero)animSpringImpulse(ANIM.hero.springs.capeX,-2.6);
+    }
+    return;
+  }
+  if(player.atkAnim>0)player.cancelCount=(player.cancelCount||0)+1;
   player.pendingHit=null;player.charging=false;player.chargeReady=false;
   $('btnAtk').classList.remove('charging');
   if(player.atkCd>0.08)player.atkCd=0.08;
@@ -8429,16 +8482,56 @@ function damageEnemy(e,dmg,crit,fromAngle,opts){
     }
   }
   e.hp-=dmg;e.flash=0.14;e.state='chase';
-  var _ea=animEnemyInit(e);_ea.hurtT=0.30;_ea.hurtDir=fromAngle;
+  var _ea=animEnemyInit(e);
+  /* reaccion por tipo de golpe: remate/critico doblan, lanzador echa
+     atras, caida aplasta; la direccion ya inclina el cuerpo */
+  _ea.hurtT=opts.finisher?0.42:0.30;_ea.hurtDir=fromAngle;
+  _ea.hurtPow=(opts.finisher?1.55:(crit?1.3:(opts.weight>=2?1.15:0.85)));
+  _ea.hurtKind=opts.launch?'launch':(opts.slam?'slam':(opts.airHit?'air':'hit'));
   if(!opts.noKnock){
     var kb=(e.type==='boss'||e.type==='guardian'?0.4:(e.type==='duelista'?0.9:3.4))*(opts.kbMult||1);
+    /* en el aire el empuje horizontal se frena: el enemigo se queda
+       frente a Zeta para seguir el juggling en vez de salir volando */
+    if((e.airY||0)>0.25)kb*=0.35;
     e.knock.x+=Math.sin(fromAngle)*kb;e.knock.z+=Math.cos(fromAngle)*kb;
   }
-  /* lanzador / golpes aéreos: enemigos ligeros salen por los aires */
-  var light=e.type!=='boss'&&e.type!=='guardian'&&e.type!=='duelista'&&e.type!=='espirituLago';
-  if(light&&(opts.launch||opts.airHit)){
-    e.airY=Math.max(e.airY||0,opts.launch?0.25:0.12);
-    e.airVy=Math.max(e.airVy||0,opts.launch?6.4:3.1);
+  /* DMC-2 fase 4 juggling por peso: ligero sale y se mantiene con
+     cada corte aereo (gravedad creciente por golpe: no es infinito),
+     medio sube menos, jefe/guardian/Kaede tienen peso de verdad:
+     solo un saltito de remate, jamas juggling completo. */
+  var heavy=e.type==='boss'||e.type==='guardian'||e.type==='duelista';
+  var medium=e.type==='esqueleto'||e.type==='arquero';
+  var light=!heavy&&!medium&&e.type!=='espirituLago';
+  if((light||medium)&&(opts.launch||opts.airHit||opts.slam)){
+    if(opts.slam&&(e.airY||0)>0.25){
+      e.airVy=-14;e.slammedAir=true; /* la caida lo clava al suelo */
+    }else if(opts.launch){
+      e.airY=Math.max(e.airY||0,0.30);
+      e.airVy=Math.max(e.airVy||0,light?8.8:5.6);
+      e.juggleHits=0;e.bounced=false;
+    }else if(opts.airHit&&(e.airY||0)>0.05){
+      e.juggleHits=(e.juggleHits||0)+1;
+      var pop=(light?4.9:3.6)-Math.min(1.6,e.juggleHits*0.28);
+      e.airVy=Math.max((e.airVy||0)*0.30,pop);
+      /* iman suave: el cuerpo vuelve frente a la katana */
+      var tx=player.pos.x+Math.sin(player.facing)*2.0-e.pos.x;
+      var tz=player.pos.z+Math.cos(player.facing)*2.0-e.pos.z;
+      e.knock.x=clamp(tx*2.4,-4.5,4.5);e.knock.z=clamp(tz*2.4,-4.5,4.5);
+    }else if(opts.airHit&&light){
+      /* corte aereo sobre enemigo en el suelo: lo despega un poco */
+      e.airY=Math.max(e.airY||0,0.12);e.airVy=Math.max(e.airVy||0,3.4);
+      e.juggleHits=0;e.bounced=false;
+    }
+    if((e.airY||0)>0.25){e.windup=0;e.atkTimer=Math.max(e.atkTimer||0,0.55);}
+  }else if(heavy&&opts.launch){
+    e.airY=Math.max(e.airY||0,0.06);
+    e.airVy=Math.max(e.airVy||0,e.type==='duelista'?2.2:1.5);
+    _ea.hurtT=0.38; /* se tambalea, no vuela */
+  }
+  /* el golpe gira al enemigo ligero hacia Zeta (reaccion legible) */
+  if(light&&!opts.burn){
+    var toP=Math.atan2(player.pos.x-e.pos.x,player.pos.z-e.pos.z);
+    e.facing=angleLerp(e.facing,toP,0.35);
   }
   floatText(new THREE.Vector3(e.pos.x,e.pos.y+e.t.barY+0.35,e.pos.z),
     opts.burn?('Quemadura -'+dmg):(dmg+(crit?' ¡CRÍTICO!':'')),
@@ -8587,6 +8680,7 @@ function hurtPlayer(dmg,fromPos){
   if(typeof heroFace==='function')heroFace('hurt',0.5);
   animHurt(fromPos);
   if(typeof resetChain==='function')resetChain();
+  player.bufferedCancel=null;
   player.stylePts=Math.max(0,(player.stylePts||0)-16);
   if(typeof fishing!=='undefined'&&fishing.phase!=='idle')
     cancelFishing('El golpe te hace soltar la caña.');
@@ -9985,10 +10079,22 @@ function updatePlayer(dt){
     if(player[k]>0)player[k]-=dt;
   });
   if(player.atkBuffer>0){player.atkBuffer-=dt;if(player.atkCd<=0){player.atkBuffer=0;attack();}}
+  /* ventana de cancel: al abrir, destello de katana y salida del
+     esquiva/salto bufferizado durante la anticipacion */
+  if(player.atkAnim>0&&!player.cancelOpen&&state.time>=(player.cancelAt||0)){
+    player.cancelOpen=true;
+    burst(player.pos.x+Math.sin(player.facing)*1.1,player.pos.y+1.5,
+      player.pos.z+Math.cos(player.facing)*1.1,0xffffff,3,1.4,0.25,0.8,-1);
+  }
   /* golpe diferido: el paso de acercamiento llega antes que el filo */
   if(player.pendingHit){
     player.pendingHit.t-=dt;
     if(player.pendingHit.t<=0){var _mv=player.pendingHit.move;player.pendingHit=null;doHit(_mv);}
+  }
+  /* el cancel bufferizado sale despues de que el filo conecte */
+  if(player.bufferedCancel&&state.time>=(player.cancelAt||0)){
+    var _bc=player.bufferedCancel;player.bufferedCancel=null;
+    if(_bc==='dash')dash(true);else jump(true);
   }
   updateCharge(dt);
   /* expira la ventana de pausa: la cadena vuelve al primer golpe */
@@ -10404,6 +10510,10 @@ function updateEnemy(e,dt){
     }
   }
   if(e.windup>0&&!caster&&e.lungeT<=0){moveX=0;moveZ=0;}
+  /* juggling: en el aire no camina ni ataca; al aterrizar queda
+     aturdido un instante (ventana para seguir la cadena) */
+  if(e.landT>0){e.landT-=dt;moveX=0;moveZ=0;e.windup=0;}
+  if((e.airY||0)>0.25){moveX=0;moveZ=0;e.windup=0;e.lungeT=0;e.telegraphT=0;}
   e.pos.x+=(moveX*speed+e.knock.x)*dt;
   e.pos.z+=(moveZ*speed+e.knock.z)*dt;
   e.knock.x*=Math.pow(0.001,dt);e.knock.z*=Math.pow(0.001,dt);
@@ -10427,10 +10537,30 @@ function updateEnemy(e,dt){
   }
   e.pos.y=groundH(e.pos.x,e.pos.z)+hop;
   if(e.airY>0||e.airVy>0){
-    e.airVy=(e.airVy||0)-19*dt;e.airY=Math.max(0,(e.airY||0)+e.airVy*dt);
-    if(e.airY<=0){e.airY=0;e.airVy=0;
-      burst(e.pos.x,e.pos.y+0.25,e.pos.z,0xffffff,10,2.4,0.4,1.2,-4);}
-    e.pos.y+=e.airY;
+    /* gravedad de juggling: flotante al principio, crece con cada
+       golpe aereo para que la cadena tenga fin natural */
+    var jgrav=15+Math.min(11,(e.juggleHits||0)*2.4);
+    e.airVy=(e.airVy||0)-jgrav*dt;e.airY=(e.airY||0)+e.airVy*dt;
+    if(e.airY<=0){
+      var fallV=-e.airVy;
+      if(!e.slammedAir&&!e.bounced&&fallV>6.5&&!e.dead){
+        /* rebote DMC: un bote seco y sigue vulnerable en el aire */
+        e.bounced=true;e.airY=0.03;e.airVy=fallV*0.36;
+        burst(e.pos.x,e.pos.y+0.2,e.pos.z,0xffffff,12,2.6,0.4,1.4,-4);
+        spawnRing(e.pos.x,e.pos.y+0.15,e.pos.z,0xffb7d5,1.7,0.35);
+        tone(196,0.12,'triangle',0.06,131);
+      }else{
+        e.airY=0;e.airVy=0;e.juggleHits=0;e.bounced=false;
+        /* jefes con peso: su saltito no los aturde (sin stunlock) */
+        var heavyLand=e.type==='boss'||e.type==='guardian';
+        e.landT=heavyLand?0:(e.slammedAir?0.65:0.42);e.slammedAir=false;
+        if(e._anim)e._anim.landT=0.30;
+        burst(e.pos.x,e.pos.y+0.25,e.pos.z,0xffffff,e.landT>0.5?20:10,
+          e.landT>0.5?3.6:2.4,0.45,1.4,-4);
+        if(fallV>7)spawnRing(e.pos.x,e.pos.y+0.15,e.pos.z,0xffd9a0,2.2,0.4);
+      }
+    }
+    e.pos.y+=Math.max(0,e.airY);
   }
   if(e.type==='espirituLago')
     e.pos.y=LAKE.waterY-0.04+Math.sin(state.time*2.1+e.phase)*0.09-(e.sinkF||0)*2.75;
@@ -11119,6 +11249,11 @@ function updateDuelist(e,dt){
   }
   e.pos.y=groundH(e.pos.x,e.pos.z);
   if(e.mode==='dashTele')e.pos.y-=0.16;
+  if(e.airY>0||e.airVy>0){ /* lanzador: saltito corto, peso de jefe */
+    e.airVy=(e.airVy||0)-17*dt;e.airY=Math.max(0,(e.airY||0)+e.airVy*dt);
+    if(e.airY<=0){e.airY=0;e.airVy=0;}
+    e.pos.y+=e.airY;
+  }
   e.parts.group.position.copy(e.pos);
   e.parts.group.rotation.y=e.facing;
   animateKaede(e,dt,moving);
@@ -13689,7 +13824,7 @@ function animSamplePose(def,t,hitT,out){
   var windT=Math.min(0.30,hitT*0.58);
   var followT=Math.min(0.92,hitT+0.30);
   var a,b,f;
-  if(t<windT){a=ANIM_NEUTRAL;b=def.w;f=animSmooth(t/Math.max(0.001,windT));}
+  if(t<windT){a=ANIM_NEUTRAL;b=def.w;f=animSmooth(t/Math.max(0.001,windT))*1.16;} /* anticipacion con overshoot: se arma de mas y suelta */
   else if(t<hitT){a=def.w;b=def.s;f=animEaseIn((t-windT)/Math.max(0.001,hitT-windT));}
   else if(t<followT){a=def.s;b=def.f;f=animEaseOutBack((t-hitT)/Math.max(0.001,followT-hitT),1.2);}
   else{a=def.f;b=ANIM_NEUTRAL;f=animSmooth((t-followT)/Math.max(0.001,1-followT));}
@@ -14385,11 +14520,15 @@ function animateEnemy(e,dt,moving){
   /* inclinación: daño direccional + anticipación de ataque + rugido */
   var leanX=0,leanZ=0;
   if(A.hurtT>0){
-    var hf=Math.sin(clamp(A.hurtT/0.30,0,1)*Math.PI);
+    var hf=Math.sin(clamp(A.hurtT/0.30,0,1)*Math.PI)*(A.hurtPow||1);
     var rel=animAngleDiff(e.facing,A.hurtDir);
     leanX+=Math.cos(rel)*0.34*hf;
     leanZ+=-Math.sin(rel)*0.30*hf;
+    if(A.hurtKind==='launch')leanX-=0.38*hf;      /* sale hacia atras/arriba */
+    else if(A.hurtKind==='slam')leanX+=0.30*hf;   /* clavado hacia delante */
+    else if(A.hurtKind==='air')leanZ+=0.22*hf;    /* giro en el aire */
   }
+  if(A.landT>0)A.landT-=dt;
   if(e.windup>0){
     /* anticipación larga y legible: se echa atrás antes de golpear */
     var wf=clamp(1-e.windup/0.7,0,1);
@@ -14421,9 +14560,10 @@ function animateEnemy(e,dt,moving){
   }
   var ds=e.detailScale||{x:1,y:1,z:1};
   var fl=e.flash>0?1.08:1;
-  p.group.scale.set(e.t.scale*ds.x*fl*breath*pop*enter,
-    e.t.scale*ds.y*fl*(2-breath)*pop*enter,
-    e.t.scale*ds.z*fl*breath*pop*enter);
+  var landSq=A.landT>0?Math.sin(clamp(A.landT/0.30,0,1)*Math.PI)*0.22:0;
+  p.group.scale.set(e.t.scale*ds.x*fl*breath*pop*enter*(1+landSq*0.7),
+    e.t.scale*ds.y*fl*(2-breath)*pop*enter*(1-landSq),
+    e.t.scale*ds.z*fl*breath*pop*enter*(1+landSq*0.7));
   /* cabeza: mira a Zeta en alerta, deambula en idle */
   if(p.head&&e.type!=='wolf'){
     var hy;

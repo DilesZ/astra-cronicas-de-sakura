@@ -34,7 +34,7 @@ var scene = B.scene, camera = B.camera, renderer = B.renderer;
 var hero = B.hero, player = B.player, state = B.state;
 
 var CA = {
-  version: 'nivel-dmc-1', ready: false, phase: 'inicio',
+  version: 'nivel-dmc-2', ready: false, phase: 'inicio',
   loaded: {}, errors: [], placed: 0, hiddenMeshes: 0,
   vrm: null, bloomMode: 'auto', bloomOn: false, postMode: 'auto',
   stats: {}, pose: {}, startedAt: performance.now()
@@ -46,6 +46,13 @@ try {
   if (q.get('bloom') === '1') { CA.bloomMode = 'on'; CA.postMode = 'on'; }
   if (q.get('post') === '0') CA.postMode = 'off';
   if (q.get('post') === '1') CA.postMode = 'on';
+  /* DMC-2: ?ao= ?dof= ?distort= ?hdri= ?props= (0 off, 1 forzado) */
+  CA.aoMode = q.get('ao') === '0' ? 'off' : q.get('ao') === '1' ? 'on' : 'auto';
+  CA.dofMode = q.get('dof') === '0' ? 'off' : q.get('dof') === '1' ? 'on' : 'auto';
+  CA.distortMode = q.get('distort') === '0' ? 'off' :
+    q.get('distort') === '1' ? 'on' : 'auto';
+  CA.hdriMode = q.get('hdri') === '0' ? 'off' : 'auto';
+  CA.propsMode = q.get('props') === '0' ? 'off' : 'auto';
   if (q.get('ca') === '0') { CA.phase = 'desactivado por ?ca=0'; return; }
 } catch (e) { /* sin query: auto */ }
 
@@ -1852,7 +1859,7 @@ function sampleAttack(kind, at, out) {
   var windT = Math.min(0.30, hitT * 0.58);
   var followT = Math.min(0.92, hitT + 0.30);
   var a, b, f;
-  if (at < windT) { a = POSE_GUARD; b = def.w; f = smooth(at / Math.max(0.001, windT)); }
+  if (at < windT) { a = POSE_GUARD; b = def.w; f = smooth(at / Math.max(0.001, windT)) * 1.16; } /* anticipacion con overshoot */
   else if (at < hitT) { a = def.w; b = def.s; f = easeIn((at - windT) / Math.max(0.001, hitT - windT)); }
   else if (at < followT) { a = def.s; b = def.f; f = easeOutBack((at - hitT) / Math.max(0.001, followT - hitT), 1.35); }
   else { a = def.f; b = POSE_GUARD; f = smooth((at - followT) / Math.max(0.001, 1 - followT)); }
@@ -2788,6 +2795,13 @@ var bloomFailed = false, watchdogStage = 0, watchdogOff = false;
 var frameEmaMs = 16.7, slowMs = 0, lastTickT = 0;
 var lastPixelRatio = renderer.getPixelRatio();
 var bloomBoost = 1;
+/* DMC-2 render: AO/DOF/distorsion solo M2/D2 (o forzados ?ao=1 etc);
+   watchdog etapa 1 los apaga ANTES que el bloom (etapa 2) y el post
+   entero (etapa 3). fxTierOk lo fija la evaluacion de tier. */
+var fxTierOk = false, aoActive = false, dofAllowed = false,
+  distortAllowed = false, maskRT = null, maskScene = null,
+  maskCam = null, maskQuads = [];
+function fxShared() { return window.__astraDMC_FX || null; }
 /* Pase final fusionado nivel DMC (tras OutputPass, en sRGB):
    FXAA (el móvil gana AA) + aberración cromática radial sutil +
    grading por zona (lift/gain/split-tone/saturación/contraste) +
@@ -2806,7 +2820,14 @@ var DMC_FINAL_SHADER = {
     uHighTint: { value: new THREE.Vector3(1.06, 1.0, 0.94) },
     uRadial: { value: 0 }, uLetterbox: { value: 0 },
     uTrigger: { value: 0 }, uFlash: { value: 0 },
-    uFlashColor: { value: new THREE.Vector3(1.0, 0.75, 0.85) }
+    uFlashColor: { value: new THREE.Vector3(1.0, 0.75, 0.85) },
+    /* DMC-2: depth del RT del composer (sin prepass: 0 draw calls
+       extra) para AO propio + DOF de evento; mascara de distorsion
+       a media resolucion (tMask, RG firmado en HalfFloat). */
+    tDepth: { value: null }, tMask: { value: null },
+    uAo: { value: 0 }, uDof: { value: 0 }, uFocus: { value: 10 },
+    uDistort: { value: 0 },
+    uProj: { value: new THREE.Vector4(1, 0.55, 0.1, 420) }
   },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv;' +
     ' gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
@@ -2819,8 +2840,46 @@ var DMC_FINAL_SHADER = {
     'uniform vec3 uShadowTint; uniform vec3 uHighTint;',
     'uniform float uRadial; uniform float uLetterbox;',
     'uniform float uTrigger; uniform float uFlash; uniform vec3 uFlashColor;',
+    'uniform sampler2D tDepth; uniform sampler2D tMask;',
+    'uniform float uAo; uniform float uDof; uniform float uFocus;',
+    'uniform float uDistort; uniform vec4 uProj;',
     'varying vec2 vUv;',
     'float dmcLuma(vec3 c){ return dot(c, vec3(0.299, 0.587, 0.114)); }',
+    'float dmcDist(vec2 uv){',
+    '  float d = texture2D(tDepth, uv).x;',
+    '  return (uProj.z * uProj.w) / max(uProj.w - d * (uProj.w - uProj.z), 0.0001);',
+    '}',
+    'vec3 dmcViewPos(vec2 uv, float dist){',
+    '  return vec3((uv.x * 2.0 - 1.0) * uProj.x,',
+    '              (uv.y * 2.0 - 1.0) * uProj.y, -1.0) * dist;',
+    '}',
+    '/* SSAO ligero propio: 6 taps en espiral dorada sobre la depth del',
+    '   composer, normal por derivadas. Solo M2/D2 (uAo lo manda el',
+    '   watchdog: es lo primero que se apaga). Radio ~0.6 m. */',
+    'float dmcAo(vec2 uv, float dist){',
+    '  if (uAo < 0.01 || dist > 58.0) return 1.0;',
+    '  vec3 pos = dmcViewPos(uv, dist);',
+    '  vec3 n = normalize(cross(dFdx(pos), dFdy(pos)));',
+    '  if (n.z < 0.0) n = -n;',
+    '  float rot = fract(sin(dot(uv * vec2(1234.5, 987.6),',
+    '    vec2(12.9898, 78.233))) * 43758.5453) * 6.2831;',
+    '  float occ = 0.0;',
+    '  for (int i = 0; i < 6; i++) {',
+    '    float a = rot + float(i) * 2.39996;',
+    '    float rr = 0.35 + 0.65 * sqrt((float(i) + 0.5) / 6.0);',
+    '    vec2 off = vec2(cos(a), sin(a)) * rr *',
+    '      (0.30 / (dist * uProj.y)) * vec2(uProj.y / uProj.x, 1.0);',
+    '    vec2 uv2 = uv + off;',
+    '    float d2 = dmcDist(uv2);',
+    '    if (d2 > 58.0) continue;',
+    '    vec3 v = dmcViewPos(uv2, d2) - pos;',
+    '    float len = length(v);',
+    '    occ += max(dot(n, v / max(len, 0.001)) - 0.10, 0.0) *',
+    '      smoothstep(1.15, 0.12, len);',
+    '  }',
+    '  float fade = smoothstep(58.0, 30.0, dist) * smoothstep(0.9, 2.4, dist);',
+    '  return 1.0 - uAo * fade * 0.62 * clamp(occ * 0.45, 0.0, 1.0);',
+    '}',
     'vec3 dmcSample(vec2 uv){',
     '  vec2 d = uv - 0.5;',
     '  float ca = uCA * dot(d, d) * 2.2;',
@@ -2832,14 +2891,28 @@ var DMC_FINAL_SHADER = {
     '}',
     'void main(){',
     '  vec2 uv = vUv;',
+    '  /* distorsion/refraccion: mascara media res (slash/explosiones) */',
+    '  if (uDistort > 0.01) {',
+    '    vec2 m = texture2D(tMask, uv).rg;',
+    '    uv += m * 0.030 * uDistort;',
+    '  }',
+    '  float distC = (uAo > 0.01 || uDof > 0.01) ? dmcDist(vUv) : 0.0;',
     '  vec3 col;',
-    '  if (uRadial > 0.003) {',
+    '  float coc = uDof * clamp(abs(distC - uFocus) /',
+    '    max(uFocus, 1.0) * 1.7, 0.0, 1.0);',
+    '  if (uRadial > 0.003 || coc > 0.02) {',
+    '    /* DOF real de evento (finish/intro) + radial, 7 taps espiral */',
     '    vec2 dir = (0.5 - uv) * uRadial * 0.055;',
-    '    col = vec3(0.0);',
-    '    for (int i = 0; i < 8; i++) {',
-    '      col += dmcSample(uv + dir * (float(i) / 7.0));',
+    '    float rad = coc * 0.013;',
+    '    col = dmcSample(uv);',
+    '    for (int i = 1; i < 7; i++) {',
+    '      float a = float(i) * 2.39996;',
+    '      float rr = sqrt(float(i) / 6.0);',
+    '      vec2 off = vec2(cos(a), sin(a)) * rr * rad *',
+    '        vec2(uProj.y / uProj.x, 1.0);',
+    '      col += dmcSample(uv + off + dir * (float(i) / 6.0));',
     '    }',
-    '    col /= 8.0;',
+    '    col /= 7.0;',
     '  } else if (uFxaa > 0.01) {',
     '    vec3 cC = dmcSample(uv);',
     '    float lC = dmcLuma(cC);',
@@ -2867,6 +2940,7 @@ var DMC_FINAL_SHADER = {
     '  } else {',
     '    col = dmcSample(uv);',
     '  }',
+    '  if (uDof < 0.5) col *= dmcAo(vUv, distC);',
     '  /* grading: lift/gain + split-tone + contraste S + saturación */',
     '  col = col * uGain + uLift * (1.0 - col);',
     '  float lum = dmcLuma(col);',
@@ -2898,7 +2972,10 @@ function syncFinalUniforms() {
   var shared = dmcSharedUniforms();
   if (shared) {
     for (var k in shared) {
-      if (k !== 'tDiffuse' && finalPass.uniforms[k]) finalPass.uniforms[k] = shared[k];
+      if (k !== 'tDiffuse' && k !== 'tDepth' && k !== 'tMask' &&
+          k !== 'uAo' && k !== 'uDof' && k !== 'uFocus' &&
+          k !== 'uDistort' && k !== 'uProj' && finalPass.uniforms[k])
+        finalPass.uniforms[k] = shared[k];
     }
   }
   var pr = renderer.getPixelRatio();
@@ -2915,9 +2992,15 @@ function createComposer() {
     }
     var isMobile = !!(window.__astraPerf && window.__astraPerf.isMobile);
     var w = window.innerWidth, h = window.innerHeight;
+    /* DepthTexture en el RT del composer: el RenderPass deja la
+       depth de la escena en renderTarget1 y el pase final la lee
+       (2 swaps por frame: paridad estable). Sin prepass = sin
+       draw calls extra para AO/DOF. */
+    var depthTex = new THREE.DepthTexture(w, h);
     var rt = new THREE.WebGLRenderTarget(w, h, {
       type: THREE.HalfFloatType,
-      samples: isMobile ? 0 : 4 /* MSAA escritorio; móvil: FXAA del pase final */
+      samples: isMobile ? 0 : 2, /* MSAA x2 escritorio + FXAA; x4+depth pesa en RAM/banda */
+      depthTexture: depthTex
     });
     composer = new THREE.EffectComposer(renderer, rt);
     composer.setPixelRatio(renderer.getPixelRatio());
@@ -2929,14 +3012,118 @@ function createComposer() {
     composer.addPass(new THREE.OutputPass());
     finalPass = new THREE.ShaderPass(DMC_FINAL_SHADER);
     composer.addPass(finalPass);
+    if (!composer.renderTarget2.depthTexture)
+      composer.renderTarget2.depthTexture = new THREE.DepthTexture(w, h);
+    finalPass.uniforms.tDepth.value =
+      composer.readBuffer.depthTexture || depthTex;
+    createMask();
     syncFinalUniforms();
     CA.stats.bloomSamples = isMobile ? 0 : 4;
+    CA.composer = composer; /* QA: paridad RT/depth */
     return true;
   } catch (e) {
     CA.errors.push('post: ' + (e && e.message ? e.message : e));
     composer = null;
     return false;
   }
+}
+/* Mascara de distorsion a media resolucion: quads aditivos firmados
+   (RG = direccion x amplitud) en HalfFloat; solo se renderiza con
+   fuentes activas (slash/explosion) y tier M2/D2. Sin fuentes o en
+   M0/M1: uDistort=0 y queda el trail actual (fallback). */
+function createMask() {
+  if (maskRT) return;
+  var pr = renderer.getPixelRatio();
+  maskRT = new THREE.WebGLRenderTarget(
+    Math.max(2, Math.floor(window.innerWidth * pr / 2)),
+    Math.max(2, Math.floor(window.innerHeight * pr / 2)),
+    { type: THREE.HalfFloatType, depthBuffer: false });
+  maskScene = new THREE.Scene();
+  maskCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  var geo = new THREE.PlaneGeometry(2, 2);
+  for (var i = 0; i < 8; i++) {
+    var mat = new THREE.ShaderMaterial({
+      transparent: true, depthTest: false, depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      uniforms: { uKind: { value: 0 }, uAmp: { value: 0 },
+        uPhase: { value: 0 }, uRot: { value: new THREE.Vector2(1, 0) } },
+      vertexShader: 'varying vec2 vUv; void main(){ vUv = uv;' +
+        ' gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: [
+        'uniform float uKind; uniform float uAmp; uniform float uPhase;',
+        'uniform vec2 uRot; varying vec2 vUv;',
+        'void main(){',
+        '  vec2 c = vUv - 0.5; vec2 dir; float amp;',
+        '  if (uKind < 0.5) { /* anillo de explosion */',
+        '    float d = length(c) * 2.0;',
+        '    amp = sin(d * 15.0 - uPhase * 10.0) * exp(-d * 2.4) *',
+        '      smoothstep(1.0, 0.5, d);',
+        '    dir = c / max(length(c), 0.001);',
+        '  } else { /* banda de slash: refraccion perpendicular */',
+        '    float band = exp(-pow(c.y * 3.4, 2.0)) *',
+        '      smoothstep(0.5, 0.10, abs(c.x));',
+        '    amp = sin(c.y * 22.0 - uPhase * 14.0) * band;',
+        '    dir = vec2(-uRot.y, uRot.x);',
+        '  }',
+        '  gl_FragColor = vec4(dir * amp * uAmp, amp * uAmp, 1.0);',
+        '}'
+      ].join('\n')
+    });
+    var quad = new THREE.Mesh(geo, mat);
+    quad.frustumCulled = false; quad.visible = false;
+    maskScene.add(quad); maskQuads.push(quad);
+  }
+  if (finalPass) finalPass.uniforms.tMask.value = maskRT.texture;
+  CA.maskRT = maskRT; /* QA: verificar mascara */
+}
+var _pv = null;
+function renderMask() {
+  var fx = fxShared();
+  var sources = fx && fx.sources ? fx.sources : [];
+  var used = 0;
+  if (!_pv) _pv = new THREE.Vector3();
+  var tanY = Math.tan(camera.fov * Math.PI / 360);
+  for (var i = 0; i < sources.length && used < maskQuads.length; i++) {
+    var src = sources[i];
+    _pv.set(src.x, src.y, src.z);
+    var dist = camera.position.distanceTo(_pv);
+    _pv.project(camera);
+    if (_pv.z > 1 || _pv.z < -1) continue;
+    var quad = maskQuads[used++];
+    var ry = (src.r || 2) / Math.max(dist * tanY, 0.001);
+    var rx = ry / Math.max(camera.aspect, 0.1);
+    quad.position.set(_pv.x, _pv.y, 0);
+    if (src.kind === 'slash') {
+      /* angulo en pantalla desde la direccion mundial del corte */
+      var dx = Math.cos(src.ang || 0), dz = -Math.sin(src.ang || 0);
+      _pv.set(src.x + dx, src.y, src.z + dz).project(camera);
+      var sx = (_pv.x - quad.position.x) * camera.aspect;
+      var sy = _pv.y - quad.position.y;
+      var len = Math.hypot(sx, sy) || 1;
+      quad.rotation.z = Math.atan2(sy, sx);
+      quad.scale.set(rx * 1.7, ry * 0.62, 1);
+      quad.material.uniforms.uKind.value = 1;
+      quad.material.uniforms.uRot.value.set(sx / len, sy / len);
+    } else {
+      quad.rotation.z = 0;
+      quad.scale.set(rx, ry, 1);
+      quad.material.uniforms.uKind.value = 0;
+    }
+    quad.material.uniforms.uAmp.value = src.amp || 1;
+    quad.material.uniforms.uPhase.value = src.phase || 0;
+    quad.visible = true;
+  }
+  for (var j = used; j < maskQuads.length; j++) maskQuads[j].visible = false;
+  if (!used) return false;
+  var oldClear = new THREE.Color();
+  renderer.getClearColor(oldClear);
+  var oldAlpha = renderer.getClearAlpha();
+  renderer.setClearColor(0x000000, 0);
+  renderer.setRenderTarget(maskRT);
+  origRender(maskScene, maskCam);
+  renderer.setRenderTarget(null);
+  renderer.setClearColor(oldClear, oldAlpha);
+  return true;
 }
 /* Ojo: WebGLRenderer.render es propiedad de instancia (no del prototipo) y
    perf ya lo envolvió, así que los pases internos del composer también pasan
@@ -2947,6 +3134,25 @@ renderer.render = function (sc, cam) {
   if (postActive && composer) {
     inComposer = true;
     try {
+      /* DMC-2: efectivos por frame (tier/watchdog ya evaluados) */
+      var fx = fxShared();
+      if (finalPass) {
+        var fu = finalPass.uniforms;
+        /* la depth de la escena queda en el readBuffer actual (la
+           paridad de swaps puede alternar entre RT1/RT2): enlazar
+           cada frame el que el RenderPass va a escribir */
+        if (composer.readBuffer.depthTexture)
+          fu.tDepth.value = composer.readBuffer.depthTexture;
+        fu.uAo.value = aoActive ? 1 : 0;
+        fu.uDof.value = dofAllowed && fx ? Math.min(1, fx.dof || 0) : 0;
+        fu.uFocus.value = fx && fx.focus ? fx.focus : 10;
+        var wantDistort = distortAllowed && fx && fx.sources &&
+          fx.sources.length && maskRT;
+        fu.uDistort.value = wantDistort && renderMask() ? 1 : 0;
+        var tanY2 = Math.tan(camera.fov * Math.PI / 360);
+        fu.uProj.value.set(tanY2 * camera.aspect, tanY2,
+          camera.near, camera.far);
+      }
       composer.render();
     } catch (e) {
       postActive = false; bloomActive = false;
@@ -2968,6 +3174,11 @@ window.addEventListener('resize', function () {
   if (!composer) return;
   composer.setPixelRatio(renderer.getPixelRatio());
   composer.setSize(window.innerWidth, window.innerHeight);
+  if (maskRT) {
+    var pr = renderer.getPixelRatio();
+    maskRT.setSize(Math.max(2, Math.floor(window.innerWidth * pr / 2)),
+      Math.max(2, Math.floor(window.innerHeight * pr / 2)));
+  }
   syncFinalUniforms();
 });
 CA.setBloom = function (mode) {
@@ -2980,6 +3191,7 @@ CA.setPost = function (mode, opts) {
   CA.postMode = mode;
   bloomFailed = false;
   watchdogStage = 0; slowMs = 0;
+  CA.stats.watchdogStage = 0;
   watchdogOff = !!(opts && opts.watchdog === false);
   CA.stats.watchdogOff = watchdogOff;
   tierTimer = 99;
@@ -2998,12 +3210,18 @@ function caTick(dt) {
     if (frameMs < 2000) frameEmaMs = frameEmaMs * 0.92 + Math.min(frameMs, 250) * 0.08;
     if (postActive && !watchdogOff && frameMs < 2000 && frameEmaMs > 45) {
       slowMs += Math.min(frameMs, 1000);
-      if (slowMs > 3000 && watchdogStage === 0 && bloomActive) {
-        watchdogStage = 1; slowMs = 0; /* etapa 1: fuera bloom, queda FXAA/grading */
+      /* DMC-2 watchdog: 1) fuera AO/DOF/distorsion (lo nuevo y caro
+         por pixel) 2) fuera bloom 3) fuera todo el post */
+      if (slowMs > 3000 && watchdogStage === 0 &&
+          (aoActive || dofAllowed || distortAllowed)) {
+        watchdogStage = 1; slowMs = 0; tierTimer = 99;
         CA.stats.watchdogStage = 1;
-      } else if (slowMs > 3000 && frameEmaMs > 58) {
-        watchdogStage = 2; slowMs = 0; /* etapa 2: fuera todo el post */
+      } else if (slowMs > 3000 && watchdogStage < 2 && bloomActive) {
+        watchdogStage = 2; slowMs = 0; tierTimer = 99;
         CA.stats.watchdogStage = 2;
+      } else if (slowMs > 3000 && frameEmaMs > 58) {
+        watchdogStage = 3; slowMs = 0; tierTimer = 99;
+        CA.stats.watchdogStage = 3;
       }
     } else slowMs = 0;
   }
@@ -3038,21 +3256,38 @@ function caTick(dt) {
     /* nivel DMC: pase final en todos los tiers (M0/M1 ganan AA y
        grading); bloom solo M2/D2. Watchdog: etapa 1 sin bloom,
        etapa 2 sin post. */
-    var wantPost = !bloomFailed && watchdogStage < 2 &&
+    var wantPost = !bloomFailed && watchdogStage < 3 &&
       (CA.postMode === 'on' || CA.postMode === 'auto');
     if (wantPost && !composer) wantPost = createComposer();
     postActive = !!(wantPost && composer);
-    var wantBloom = postActive && watchdogStage < 1 &&
+    var wantBloom = postActive && watchdogStage < 2 &&
       (CA.bloomMode === 'on' ||
        (CA.bloomMode === 'auto' && (tier === 'D2' || tier === 'M2')));
     bloomActive = !!wantBloom;
     if (bloomPass) bloomPass.enabled = bloomActive;
     CA.bloomOn = bloomActive;
     CA.stats.postOn = postActive;
+    /* DMC-2: AO/DOF/distorsion solo M2/D2 en auto; etapa 1 del
+       watchdog los apaga antes que el bloom */
+    fxTierOk = tier === 'D2' || tier === 'M2';
+    var fxOk = postActive && watchdogStage < 1;
+    aoActive = fxOk && CA.aoMode !== 'off' &&
+      (CA.aoMode === 'on' || fxTierOk);
+    dofAllowed = fxOk && CA.dofMode !== 'off' &&
+      (CA.dofMode === 'on' || fxTierOk);
+    distortAllowed = fxOk && CA.distortMode !== 'off' &&
+      (CA.distortMode === 'on' || fxTierOk);
+    CA.stats.watchdogStage = watchdogStage;
+    CA.stats.aoOn = aoActive;
+    CA.stats.dofAllowed = dofAllowed;
+    CA.stats.distortAllowed = distortAllowed;
     if (composer && renderer.getPixelRatio() !== lastPixelRatio) {
       lastPixelRatio = renderer.getPixelRatio();
       composer.setPixelRatio(lastPixelRatio);
       composer.setSize(window.innerWidth, window.innerHeight);
+      if (maskRT) maskRT.setSize(
+        Math.max(2, Math.floor(window.innerWidth * lastPixelRatio / 2)),
+        Math.max(2, Math.floor(window.innerHeight * lastPixelRatio / 2)));
       syncFinalUniforms();
     }
     if (finalPass) syncFinalUniforms();
@@ -3986,7 +4221,7 @@ var RANKS = [
   [12, 'D', '¡Directo!', '#e9d5ff'], [0, '', '', '#ffd166']
 ];
 var stats = { impacts: 0, kills: 0, rankUps: 0, triggers: 0, finishes: 0,
-  bestRank: '', version: 'dmc-1' };
+  bestRank: '', version: 'dmc-2', propsBroken: 0, orbs: 0 };
 var meter = 0, triggerT = 0, finishT = 0, hurtPenalty = 0;
 var curRank = '', curScore = 0, lastCombatT = -99;
 var routesSeen = {}, enemyPrev = new Map(), prevHp = null, prevRoute = '';
@@ -4029,6 +4264,12 @@ function activateTrigger() {
   if (!state.playing || triggerT > 0 || meter < 100) return false;
   triggerT = 8; stats.triggers++;
   boomT = 0; boom.visible = true;
+  addShock(player.pos.x, player.pos.y + 1.4, player.pos.z, 7.5, 1, 0.65);
+  if (propsOn) props.forEach(function (prop) {
+    if (!prop.broken &&
+        Math.hypot(prop.x - player.pos.x, prop.z - player.pos.z) < 4.2)
+      breakProp(prop, prop.x - player.pos.x, prop.z - player.pos.z);
+  });
   boom.position.set(player.pos.x, player.pos.y + 0.35, player.pos.z);
   impactLight(player.pos.x, player.pos.y + 1.8, player.pos.z, 0xff8fb8, 30);
   pulseRadial(0.65); pulseFlash([1.0, 0.62, 0.80], 0.38);
@@ -4046,6 +4287,9 @@ function startFinish(e) {
   pulseRadial(0.75); pulseFlash([1.0, 0.88, 0.72], 0.34);
   if (CA.setBloomBoost) CA.setBloomBoost(2.0);
   if (e) impactLight(e.pos.x, e.pos.y + 1.6, e.pos.z, 0xffd166, 46);
+  addShock(e ? e.pos.x : player.pos.x,
+    (e ? e.pos.y : player.pos.y) + 1.5,
+    e ? e.pos.z : player.pos.z, 5.5, 0.9, 0.6);
 }
 function onImpact(e, dmg, killed) {
   stats.impacts++;
@@ -4063,6 +4307,411 @@ function onImpact(e, dmg, killed) {
       startFinish(e);
   }
 }
+
+/* ================================================================
+   DMC-2 fase 3 — presentación de jefes estilo DMC + resultado
+   Intro cinematográfica la primera vez que cada jefe se activa
+   (letterbox del pase final, nombre grande con slam, cámara en
+   órbita baja con zoom, DOF de evento en M2/D2 vía FX), saltable
+   con toque/tecla; en revancha/reintento, versión corta. El mundo
+   se pausa durante la intro (state.paused) y se reanuda al salir,
+   con mezcla de cámara de vuelta al encuadre de juego. Victoria/
+   derrota: banner con rango final del combate, combo récord y
+   tiempo, sobre el slow-mo/letterbox del finish existente; el
+   rango final también entra en la pantalla de fin de partida.
+   Fase 4 (UI): indicador de ventana de cancel abierta.
+   ?intro=0 desactiva las intros. No toca daño ni guardado.
+   ================================================================ */
+var introEnabled = true;
+try {
+  if (new URLSearchParams(window.location.search).get('intro') === '0')
+    introEnabled = false;
+} catch (e) { /* sin query */ }
+var BOSS_PRESENT = {
+  boss: { kicker: 'EL TERROR DEL SANTUARIO', name: 'ONI DE LA SOMBRA',
+    sub: 'Su furia tiñe los pétalos de negro', color: '#e9d5ff',
+    win: '¡ONI DERROTADO!' },
+  guardian: { kicker: 'EL VIGÍA DEL TEMPLO', name: 'GUARDIÁN DE PIEDRA',
+    sub: 'Tres braseros despertaron su juicio', color: '#c4b5fd',
+    win: '¡GUARDIÁN DERROTADO!' },
+  duelista: { kicker: 'LA ESPADACHINA DEL ATARDECER', name: 'KAEDE',
+    sub: 'Un duelo de honor entre pétalos', color: '#fcd34d',
+    win: '¡DUELO GANADO!' }
+};
+var introSeen = {}, intro = null, result = null, pendingIntro = null;
+function smooth(t) { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); }
+var bossPrev = {}, fightStart = {}, prevOver = false, prevPlayerHp = null;
+var prevPlayerPos = null;
+var skipSuppressUntil = 0;
+stats.intros = 0; stats.results = 0; stats.defeats = 0;
+
+var presCss = document.createElement('style');
+presCss.id = 'astraDmcPresCss';
+presCss.textContent = [
+  '#dmcBossIntro{position:fixed;inset:0;z-index:18;pointer-events:none;',
+  ' display:flex;flex-direction:column;align-items:center;justify-content:center;',
+  ' text-align:center;padding:0 4vw;opacity:0;transition:opacity .3s ease}',
+  '#dmcBossIntro.show{opacity:1}',
+  '#dmcBossKicker{font-size:clamp(10px,2.6vw,14px);font-weight:900;',
+  ' letter-spacing:.5em;text-indent:.5em;color:#ffb7d5;',
+  ' text-shadow:0 2px 12px #000}',
+  '#dmcBossName{font-family:Cinzel,serif;font-weight:900;font-style:italic;',
+  ' font-size:clamp(34px,9.5vw,88px);line-height:1.02;letter-spacing:.04em;',
+  ' transform:skewX(-7deg);margin:6px 0 2px;',
+  ' text-shadow:4px 4px 0 rgba(60,10,40,.85),0 0 42px rgba(255,95,158,.45),0 6px 22px #000}',
+  '#dmcBossIntro.slam #dmcBossName{animation:dmcNameSlam .5s cubic-bezier(.16,1.4,.3,1)}',
+  '@keyframes dmcNameSlam{0%{transform:skewX(-7deg) scale(1.75);opacity:0}',
+  ' 55%{opacity:1}100%{transform:skewX(-7deg) scale(1);opacity:1}}',
+  '#dmcBossSlash{width:min(520px,72vw);height:3px;margin:10px 0;',
+  ' background:linear-gradient(90deg,transparent,#ff8fb8 22%,#fff 50%,#ff8fb8 78%,transparent);',
+  ' transform:skewX(-24deg);box-shadow:0 0 18px rgba(255,143,184,.8)}',
+  '#dmcBossSub{font-size:clamp(12px,3vw,17px);font-weight:800;color:#ffe9f4;',
+  ' text-shadow:0 2px 10px #000}',
+  '#dmcBossSkip{position:absolute;right:18px;bottom:calc(15vh + 8px);',
+  ' font-size:11px;font-weight:900;letter-spacing:.24em;color:rgba(255,233,244,.85);',
+  ' text-shadow:0 2px 8px #000}',
+  'body.dmc-intro #phaseBanner,body.dmc-intro #bossBar,',
+  'body.dmc-intro #targetLabel,body.dmc-intro #combo{opacity:0!important}',
+  '#dmcResult{position:fixed;left:0;right:0;top:57%;z-index:17;pointer-events:none;',
+  ' text-align:center;padding:0 4vw;opacity:0;transform:translateY(14px);',
+  ' transition:opacity .35s ease,transform .35s ease}',
+  '#dmcResult.show{opacity:1;transform:translateY(0)}',
+  '#dmcResultTitle{font-family:Cinzel,serif;font-weight:900;font-style:italic;',
+  ' font-size:clamp(30px,8vw,64px);line-height:1;transform:skewX(-7deg);',
+  ' text-shadow:3px 3px 0 rgba(60,10,40,.85),0 0 36px rgba(255,209,102,.5),0 6px 20px #000}',
+  '#dmcResultSub{margin-top:8px;font-size:clamp(12px,3vw,16px);font-weight:900;',
+  ' letter-spacing:.14em;color:#ffe9f4;text-shadow:0 2px 10px #000}',
+  '#dmcResultRank{color:#ffd166}',
+  '#dmcCancel{position:fixed;right:16px;top:47%;z-index:7;pointer-events:none;',
+  ' font-size:10px;font-weight:900;letter-spacing:.22em;color:#a5f3fc;',
+  ' background:rgba(10,16,40,.55);border:1px solid rgba(165,243,252,.65);',
+  ' border-radius:999px;padding:4px 10px;opacity:0;transform:translateX(8px);',
+  ' transition:opacity .09s ease,transform .09s ease;',
+  ' text-shadow:0 1px 6px #000}',
+  '#dmcCancel.show{opacity:.92;transform:translateX(0)}',
+  '@media (max-width:640px){#dmcCancel{right:12px;top:236px}',
+  ' #dmcBossSkip{bottom:calc(13vh + 6px);right:12px}}',
+  '#dmcEndRank{margin:10px auto 2px;font-family:Cinzel,serif;font-weight:900;',
+  ' font-style:italic;font-size:clamp(26px,6vw,40px);transform:skewX(-7deg);',
+  ' text-shadow:3px 3px 0 rgba(60,10,40,.8),0 0 30px rgba(255,95,158,.45)}',
+  '@media (prefers-reduced-motion:reduce){',
+  ' #dmcBossIntro.slam #dmcBossName{animation:none}}'
+].join('\n');
+document.head.appendChild(presCss);
+
+var introEl = document.createElement('div');
+introEl.id = 'dmcBossIntro';
+introEl.innerHTML = '<div id="dmcBossKicker"></div><div id="dmcBossName"></div>' +
+  '<div id="dmcBossSlash"></div><div id="dmcBossSub"></div>' +
+  '<div id="dmcBossSkip">TOCA O PULSA PARA SALTAR</div>';
+document.body.appendChild(introEl);
+var resultEl = document.createElement('div');
+resultEl.id = 'dmcResult';
+resultEl.innerHTML = '<div id="dmcResultTitle"></div><div id="dmcResultSub"></div>';
+document.body.appendChild(resultEl);
+var cancelEl = document.createElement('div');
+cancelEl.id = 'dmcCancel';
+cancelEl.textContent = '✦ CANCEL · ESQUIVA / SALTO';
+document.body.appendChild(cancelEl);
+/* rango final en la pantalla de fin de partida (victoria/derrota) */
+var endRankEl = document.createElement('div');
+endRankEl.id = 'dmcEndRank';
+(function () {
+  var grid = document.querySelector('#endScreen .endGrid');
+  if (grid && grid.parentNode) grid.parentNode.insertBefore(endRankEl, grid);
+})();
+
+function anyPanelOpenDom() {
+  var ids = ['invOverlay', 'shopOverlay', 'questOverlay', 'forgeOverlay',
+    'cookOverlay', 'skillOverlay', 'levelOverlay', 'pauseOverlay',
+    'settingsOverlay', 'startScreen', 'endScreen'];
+  for (var i = 0; i < ids.length; i++) {
+    var el = document.getElementById(ids[i]);
+    if (el && !el.classList.contains('hidden')) return true;
+  }
+  return state.dlgIdx >= 0;
+}
+function finalRank() {
+  var a = curRank || '', b = stats.bestRank || '';
+  var pick = b.length > a.length ? b : a;
+  if (!pick) pick = 'D';
+  for (var i = 0; i < RANKS.length; i++)
+    if (RANKS[i][1] === pick) return RANKS[i];
+  return RANKS[RANKS.length - 2];
+}
+function fmtFightTime(ms) {
+  var s = Math.max(0, Math.round(ms / 1000));
+  return Math.floor(s / 60) + ':' + ('0' + (s % 60)).slice(-2);
+}
+function startBossIntro(e, short) {
+  var P = BOSS_PRESENT[e.type];
+  if (!P || intro) return;
+  var now = performance.now();
+  intro = { e: e, type: e.type, t0: now, last: now,
+    dur: short ? 1600 : 3400, short: !!short, skipped: false,
+    baseAng: Math.atan2(player.pos.x - e.pos.x, player.pos.z - e.pos.z),
+    dist0: Math.hypot(player.pos.x - e.pos.x, player.pos.z - e.pos.z) };
+  if (reduced) intro.dur = Math.min(intro.dur, 1400);
+  introSeen[e.type] = true;
+  stats.intros++;
+  introEl.querySelector('#dmcBossKicker').textContent =
+    short && e.type === 'duelista' ? 'REVANCHA AL ATARDECER' : P.kicker;
+  var nameEl = introEl.querySelector('#dmcBossName');
+  nameEl.textContent = P.name;
+  nameEl.style.color = P.color;
+  introEl.querySelector('#dmcBossSub').textContent = P.sub;
+  introEl.classList.remove('show', 'slam');
+  void introEl.offsetWidth;
+  introEl.classList.add('show');
+  /* el nombre entra con slam un instante despues de la orbita */
+  setTimeout(function () {
+    if (intro && intro.e === e) introEl.classList.add('slam');
+  }, short ? 180 : 520);
+  document.body.classList.add('dmc-intro');
+  state.paused = true;
+  pulseRadial(0.30);
+}
+function endBossIntro() {
+  if (!intro) return;
+  intro = null;
+  introEl.classList.remove('show', 'slam');
+  document.body.classList.remove('dmc-intro');
+  if (state.playing && !state.over && !anyPanelOpenDom())
+    state.paused = false;
+}
+function skipBossIntro() {
+  if (!intro || intro.skipped) return;
+  var now = performance.now();
+  if (now - intro.t0 < 400) return; /* gracia: el toque que lo lanzo */
+  intro.skipped = true;
+  intro.dur = (now - intro.t0) + 300;
+  introEl.classList.remove('show');
+  skipSuppressUntil = now + 600;
+}
+window.addEventListener('pointerdown', function (ev) {
+  if (intro && performance.now() - intro.t0 >= 400) {
+    skipBossIntro();
+    ev.preventDefault(); ev.stopPropagation();
+  }
+}, true);
+window.addEventListener('keydown', function (ev) {
+  if (intro && performance.now() - intro.t0 >= 400) {
+    skipBossIntro();
+    ev.preventDefault(); ev.stopPropagation();
+  }
+}, true);
+/* el toque/tecla que salta no debe convertirse en ataque al soltar */
+window.addEventListener('pointerup', function (ev) {
+  if (performance.now() < skipSuppressUntil) ev.stopPropagation();
+}, true);
+window.addEventListener('keyup', function (ev) {
+  if (performance.now() < skipSuppressUntil) ev.stopPropagation();
+}, true);
+
+function showResult(title, color, sub) {
+  result = { t: -0.85, dur: 2.9 };
+  var titleEl = resultEl.querySelector('#dmcResultTitle');
+  titleEl.textContent = title;
+  titleEl.style.color = color;
+  resultEl.querySelector('#dmcResultSub').innerHTML = sub;
+  stats.results++;
+}
+function bossVictory(e) {
+  var P = BOSS_PRESENT[e.type];
+  var rank = finalRank();
+  var fightMs = fightStart[e.type] ?
+    performance.now() - fightStart[e.type] : 0;
+  delete fightStart[e.type];
+  showResult(P.win, '#ffd166',
+    'RANGO FINAL <span id="dmcResultRank">' + rank[1] + ' ' + rank[2] +
+    '</span> · COMBO MÁX ' + (player.comboBest || 0) +
+    (fightMs ? ' · ' + fmtFightTime(fightMs) : ''));
+  pulseRadial(0.55);
+  pulseFlash([1.0, 0.85, 0.55], 0.30);
+}
+function bossDefeat() {
+  var rank = finalRank();
+  fightStart = {};
+  stats.defeats++;
+  showResult('DERROTA', '#fb7185',
+    'RANGO <span id="dmcResultRank">' + rank[1] + '</span>' +
+    ' · LEVÁNTATE, ZETA');
+  if (B.slowMo && !reduced) B.slowMo(0.85, 0.35);
+  pulseFlash([1.0, 0.30, 0.38], 0.32);
+}
+function onBossStart(e) {
+  fightStart[e.type] = performance.now();
+  stats.bestRank = ''; /* rango de mision: cuenta desde este combate */
+  if (!introEnabled || !state.playing || state.over) return;
+  if (anyPanelOpenDom()) {
+    /* p. ej. eleccion de nivel al matar al Guardian: la intro espera
+       a que se cierre el panel en vez de perderse */
+    pendingIntro = { e: e, at: performance.now() };
+    return;
+  }
+  var dist = Math.hypot(player.pos.x - e.pos.x, player.pos.z - e.pos.z);
+  var rematch = false;
+  if (e.type === 'duelista' && state.story && state.story.duel)
+    rematch = !!(state.story.duel.won || state.story.duel.wins > 0);
+  var short = rematch || !!introSeen[e.type] || dist > 30 || reduced;
+  startBossIntro(e, short);
+}
+function bossWatch() {
+  var enemies = B.enemies || [];
+  for (var i = 0; i < enemies.length; i++) {
+    var e = enemies[i];
+    if (!BOSS_PRESENT[e.type]) continue;
+    var p = bossPrev[e.type] || { active: false, dead: false, hp: e.hp };
+    if (e.active && !p.active && !e.dead && state.playing && !state.over)
+      onBossStart(e);
+    /* reintento del Oni tras caer: sigue activo, pero al reentrar en
+       su arena (16 m) toca la version corta de la intro */
+    var distNow = Math.hypot(player.pos.x - e.pos.x,
+      player.pos.z - e.pos.z);
+    if (e.type === 'boss' && e.active && !e.dead && state.playing &&
+        !state.over && !fightStart[e.type] && !intro &&
+        distNow < 16 && (p.dist == null || p.dist >= 16))
+      onBossStart(e);
+    if (p.active && state.playing &&
+        ((e.type !== 'duelista' && e.dead && !p.dead) ||
+         (e.type === 'duelista' && e.hp <= 0 && p.hp > 0)))
+      bossVictory(e);
+    bossPrev[e.type] = { active: !!e.active, dead: !!e.dead, hp: e.hp,
+      dist: distNow };
+  }
+  /* derrota: caer con un jefe activo (duelo/Oni/Guardian). El juego
+     restaura HP y teletransporta a la hoguera en el mismo frame, asi
+     que tambien cuenta el salto de posicion con la vida baja. */
+  var teleported = prevPlayerPos &&
+    Math.hypot(player.pos.x - prevPlayerPos.x,
+      player.pos.z - prevPlayerPos.z) > 12;
+  if (state.playing && Object.keys(fightStart).length &&
+      prevPlayerHp != null && prevPlayerHp > 0 &&
+      (player.hp <= 0 ||
+       (teleported && !state.over &&
+        prevPlayerHp <= player.maxHp * 0.45)))
+    bossDefeat();
+  prevPlayerHp = player.hp;
+  prevPlayerPos = { x: player.pos.x, z: player.pos.z };
+  /* fin de partida: rango final en la pantalla de resultado */
+  if (state.over && !prevOver) {
+    var rank = finalRank();
+    endRankEl.textContent = 'RANGO FINAL ' + rank[1] + ' · ' + rank[2];
+    endRankEl.style.color = rank[3];
+    resultEl.classList.remove('show');
+    result = null;
+    if (intro) endBossIntro();
+  }
+  prevOver = !!state.over;
+}
+function introCameraTick() {
+  var now = performance.now();
+  var e = intro.e;
+  if (anyPanelOpenDom()) { /* pausa del jugador: la intro espera */
+    intro.t0 += now - intro.last;
+    intro.last = now;
+    return;
+  }
+  intro.last = now;
+  state.paused = true;
+  var elapsed = now - intro.t0;
+  var p = clamp(elapsed / intro.dur, 0, 1);
+  if (p >= 1 || e.dead || !state.playing || state.over) {
+    endBossIntro();
+    return;
+  }
+  /* orbita baja con zoom: entra de lado, cierra sobre el jefe y
+     mezcla de vuelta al encuadre de juego en el ultimo tramo */
+  var gpX = camera.position.x, gpY = camera.position.y,
+      gpZ = camera.position.z, gpFov = camera.fov;
+  var dungeon = state.inDungeon;
+  /* en el templo la orbita es corta y siempre por el lado del
+     jugador: la sala del Guardian no admite radio grande */
+  var sweep = reduced ? 0.12 :
+    (dungeon ? 0.85 : (intro.short ? 0.85 : 1.65));
+  var ang = intro.baseAng - sweep * 0.62 + sweep * smooth(p);
+  /* radio por tamano del jefe: el Oni llena el encuadre sin que la
+     camara se le meta dentro; Kaede admite primer plano */
+  var big = intro.type === 'boss';
+  var r0 = dungeon ? 6.9 : big ? 11.5 : (intro.short ? 7.0 : 8.2);
+  var r1 = dungeon ? 5.7 : big ? 8.4 : (intro.short ? 5.8 : 5.4);
+  var radius = lerp(r0, r1, smooth(clamp(p * 1.15, 0, 1)));
+  var headY = e.pos.y + (e.t && e.t.barY ? e.t.barY * 0.60 : 1.6);
+  var camY = e.pos.y + lerp(big ? 1.7 : 1.05,
+    dungeon ? 2.2 : big ? 3.1 : 2.35, smooth(p));
+  if (dungeon) camY = Math.min(camY, 4.35);
+  var cx = e.pos.x + Math.sin(ang) * radius;
+  var cz = e.pos.z + Math.cos(ang) * radius;
+  if (dungeon) {
+    cx = clamp(cx, -9.5, 9.5);
+    cz = clamp(cz, e.pos.z + 1.8, e.pos.z + 8.5);
+  } else {
+    camY = Math.max(camY, B.groundH(cx, cz) + 0.8);
+  }
+  var blend = smooth(clamp((p - 0.80) / 0.20, 0, 1));
+  camera.position.set(lerp(cx, gpX, blend),
+    lerp(camY, gpY, blend) + Math.sin(blend * Math.PI) *
+      Math.min(6, intro.dist0 * 0.08),
+    lerp(cz, gpZ, blend));
+  var lookX = lerp(e.pos.x, player.pos.x, blend);
+  var lookY = lerp(headY, player.pos.y + 2.1, blend);
+  var lookZ = lerp(e.pos.z, player.pos.z, blend);
+  camera.lookAt(lookX, lookY, lookZ);
+  var fov = lerp(big ? 50 : (intro.short ? 50 : 46.5), gpFov, blend);
+  if (Math.abs(camera.fov - fov) > 0.02) {
+    camera.fov = fov;
+    camera.updateProjectionMatrix();
+  }
+  /* DOF de evento sobre el jefe (M2/D2 lo aplica el composer) */
+  if (window.__astraDMC_FX) {
+    var FX2 = window.__astraDMC_FX;
+    FX2.dof = reduced ? 0 : 0.85 * (1 - blend) *
+      clamp(elapsed / 350, 0, 1);
+    FX2.focus = Math.max(2.5, Math.hypot(camera.position.x - e.pos.x,
+      camera.position.y - headY, camera.position.z - e.pos.z));
+  }
+}
+function presentationTick(dt) {
+  bossWatch();
+  if (pendingIntro && !intro) {
+    var pe = pendingIntro.e;
+    if (!pe.active || pe.dead || state.over || !state.playing ||
+        performance.now() - pendingIntro.at > 30000)
+      pendingIntro = null;
+    else if (!anyPanelOpenDom()) {
+      pendingIntro = null;
+      var pdist = Math.hypot(player.pos.x - pe.pos.x,
+        player.pos.z - pe.pos.z);
+      startBossIntro(pe, !!introSeen[pe.type] || pdist > 30 || reduced);
+    }
+  }
+  if (intro) introCameraTick();
+  if (result) {
+    result.t += dt;
+    var endVisible = false;
+    var endEl = document.getElementById('endScreen');
+    if (endEl && !endEl.classList.contains('hidden')) endVisible = true;
+    if (result.t >= 0 && result.t < result.dur && !endVisible) {
+      resultEl.classList.add('show');
+      if (window.__astraDMC_FX && !reduced) {
+        window.__astraDMC_FX.dof = Math.max(window.__astraDMC_FX.dof, 0.5);
+        window.__astraDMC_FX.focus = Math.max(2.5, Math.hypot(
+          camera.position.x - player.pos.x,
+          camera.position.y - (player.pos.y + 1.4),
+          camera.position.z - player.pos.z));
+      }
+    } else {
+      resultEl.classList.remove('show');
+      if (result.t >= result.dur) result = null;
+    }
+  }
+  /* ventana de cancel abierta durante la recuperacion del golpe */
+  var cancelShow = state.playing && !state.paused && !intro &&
+    player.atkAnim > 0 && player.cancelOpen &&
+    state.time >= (player.cancelAt || 0);
+  cancelEl.classList.toggle('show', !!cancelShow);
+}
+
 
 /* ---------- cámara de dos sujetos + FOV por contexto + sombra ---------- */
 var camAdj = 0, fovCur = 58;
@@ -4198,7 +4847,7 @@ function tick(dt) {
       impactLight(player.pos.x, player.pos.y + 1.9, player.pos.z, 0xff8fb8, 22);
     }
   }
-  var showStyle = state.playing && (curRank || triggerT > 0 ||
+  var showStyle = state.playing && !intro && (curRank || triggerT > 0 ||
     (meter > 30 && t - lastCombatT < 5));
   uiTimer -= dt;
   if (uiTimer <= 0) {
@@ -4296,7 +4945,9 @@ function tick(dt) {
   U.uHighTint.value.set(grade.high[0], grade.high[1], grade.high[2]);
   U.uRadial.value = reduced ? 0 : clamp(radialPulse + (finishT > 0 ? 0.34 : 0) +
     (player.dashT > 0 ? 0.16 : 0), 0, 0.85);
-  U.uLetterbox.value = damp(U.uLetterbox.value, finishT > 0 ? 0.105 : 0, 9, dt);
+  U.uLetterbox.value = damp(U.uLetterbox.value,
+    intro ? 0.13 : (finishT > 0 || (result && result.t >= 0) ? 0.105 : 0),
+    9, dt);
   U.uTrigger.value = trigAmt;
   U.uFlash.value = flashAmt;
   /* AA/CA/grano por tier: móvil gana FXAA; M0 sin CA/grano */
@@ -4308,7 +4959,8 @@ function tick(dt) {
     tier === 'M1' ? 0.010 : 0.017;
   /* IBL + reequilibrio: hemi/fill bajan para no lavar con el env */
   if (iblOk && 'environmentIntensity' in scene)
-    scene.environmentIntensity = grade.env;
+    scene.environmentIntensity = grade.env *
+      (hdriCurrent ? 1.55 : 1) * envFade; /* HDRI LDR: compensa */
   if (B.hemi) B.hemi.intensity *= 0.80;
   if (B.fill) B.fill.intensity *= 0.82;
   renderer.toneMappingExposure *= 0.995;
@@ -4352,9 +5004,515 @@ function tick(dt) {
     if (nm.normalScale && Math.abs(nm.normalScale.x - nsM) > 0.01)
       nm.normalScale.set(nsM, nsM);
   }
+  fxTick(dt, t, zone); /* DMC-2: HDRI/DOF/distorsion/props */
   cameraAndShadow(dt);
+  presentationTick(dt); /* DMC-2 f3: intro/resultado/cancel (camara final) */
 }
 B.onFrame.push(tick);
+
+/* ================================================================
+   DMC-2 (fases 1-2): HDRI CC0 por zona + DOF de evento + fuentes
+   de distorsion (mascara media res en el composer) + props
+   rompibles estilo DMC con orbes. AO/DOF/distorsion solo M2/D2
+   en auto (?ao=1 ?dof=1 ?distort=1 fuerzan, =0 apagan; ?hdri=0
+   deja RoomEnvironment; ?props=0 sin rompibles). Watchdog: etapa
+   1 apaga AO/DOF/distorsion antes que bloom/post.
+   ================================================================ */
+var FX = window.__astraDMC_FX || (window.__astraDMC_FX =
+  { sources: [], dof: 0, focus: 10 });
+var shocks = [];
+function addShock(x, y, z, r, amp, dur) {
+  if (reduced) return;
+  shocks.push({ x: x, y: y, z: z, r: r, amp: amp, t: 0, dur: dur || 0.55 });
+  if (shocks.length > 6) shocks.shift();
+}
+
+/* ---------- HDRI Poly Haven CC0 por zona (JPEG 1024 .b64, lazy) ----------
+   Tonemapped JPG equirect 1024x512 (ver LICENSES.md): valle
+   meadow_2, aldea bamboo_tunnel, lago lakeside_night, templo
+   forest_cave. Carga al entrar en la zona; RoomEnvironment queda
+   de fallback si falla o con ?hdri=0. Swap con dip de intensidad. */
+var HDRI_ZONE = { valle: 'hdri-valle', aldea: 'hdri-aldea',
+  lago: 'hdri-lago', templo: 'hdri-templo' };
+var hdriCache = {}, hdriLoading = {}, hdriCurrent = '', hdriFailed = {};
+var envFade = 1, roomEnvTex = scene.environment || null;
+function loadHdri(zone) {
+  if (!iblOk || CA.hdriMode === 'off' || !HDRI_ZONE[zone]) return;
+  if (hdriCache[zone]) { applyHdri(zone); return; }
+  if (hdriLoading[zone] || hdriFailed[zone]) return;
+  hdriLoading[zone] = true;
+  loadTexB64('assets/mundo/' + HDRI_ZONE[zone] + '.jpg.b64', true, 0)
+    .then(function (tex) {
+      tex.mapping = THREE.EquirectangularReflectionMapping;
+      tex.wrapS = THREE.RepeatWrapping; tex.wrapT = THREE.ClampToEdgeWrapping;
+      var pmrem = new THREE.PMREMGenerator(renderer);
+      var rt = pmrem.fromEquirectangular(tex);
+      pmrem.dispose(); tex.dispose();
+      hdriCache[zone] = rt.texture;
+      hdriLoading[zone] = false;
+      var cur = state.inDungeon ? 'templo' : (state.zone || 'valle');
+      if (cur === zone) applyHdri(zone);
+    }).catch(function () {
+      hdriLoading[zone] = false; hdriFailed[zone] = true;
+      /* fallback: se queda RoomEnvironment */
+    });
+}
+function applyHdri(zone) {
+  if (hdriCurrent === zone || !hdriCache[zone]) return;
+  hdriCurrent = zone;
+  scene.environment = hdriCache[zone];
+  envFade = 0.35; /* dip corto: el swap no pega un fogonazo */
+}
+
+/* ---------- props rompibles pooled (farol/caja/estatua) ----------
+   1 mesh fusionado con vertexColors por prop (+nucleo emisivo en
+   farol/estatua), culling por distancia con hideIf=roto. Sin
+   colliders propios: no bloquean caminos ni misiones. Fragmentos
+   InstancedMesh con gravedad/rebote, escombros Points y orbes
+   InstancedMesh que vuelan a Zeta (oro / verde cura / rosa
+   medidor), todo pooled: 3 draw calls solo mientras hay accion.
+   Respawn al reentrar en la zona. */
+var PROP_DEFS = [
+  ['caja', 'valle', 2.8, 22.5], ['farol', 'valle', -2.8, 17],
+  ['caja', 'valle', -3.4, 8], ['estatua', 'valle', 4.2, -6],
+  ['farol', 'valle', 3.2, -14], ['caja', 'valle', -4.5, -24],
+  ['caja', 'aldea', 68, 20], ['caja', 'aldea', 72, 10],
+  ['farol', 'aldea', 80, 18], ['estatua', 'aldea', 84, 8],
+  ['farol', 'lago', -58, 30], ['caja', 'lago', -64, 40],
+  ['estatua', 'lago', -56, 36],
+  ['caja', 'templo', -4, -163], ['farol', 'templo', 4, -168],
+  ['estatua', 'templo', -5, -178]
+];
+var PROP_PALETTE = {
+  caja: [0x9a6a3f, 0x7c5228, 0xb98a52],
+  farol: [0x8d8fa3, 0x6b6e82, 0xffb45e],
+  estatua: [0x9aa0b4, 0x767c92, 0xff8fb8]
+};
+function mergedBoxGeo(parts) {
+  var pos = [], nor = [], col = [], c = new THREE.Color();
+  parts.forEach(function (pt) {
+    var g = new THREE.BoxGeometry(pt[0], pt[1], pt[2]).toNonIndexed();
+    var m = new THREE.Matrix4().compose(
+      new THREE.Vector3(pt[3], pt[4], pt[5]),
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(
+        pt[7] || 0, pt[8] || 0, pt[9] || 0)),
+      new THREE.Vector3(1, 1, 1));
+    g.applyMatrix4(m);
+    var pa = g.attributes.position.array, na = g.attributes.normal.array;
+    c.set(pt[6]);
+    for (var i = 0; i < pa.length; i += 3) {
+      pos.push(pa[i], pa[i + 1], pa[i + 2]);
+      nor.push(na[i], na[i + 1], na[i + 2]);
+      col.push(c.r, c.g, c.b);
+    }
+    g.dispose();
+  });
+  var geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  return geo;
+}
+var props = [], propsOn = CA.propsMode !== 'off';
+var fragPool = null, orbPool = null, debrisPool = null;
+function buildProps() {
+  if (!propsOn || props.length) return;
+  var mat = new THREE.MeshStandardMaterial({ vertexColors: true,
+    roughness: 0.86, metalness: 0.02 });
+  var coreMat = new THREE.MeshStandardMaterial({ color: 0x3a2410,
+    emissive: 0xffa63e, emissiveIntensity: 2.4, roughness: 0.4 });
+  var orbMat = new THREE.MeshStandardMaterial({ color: 0x33101f,
+    emissive: 0xff5f9e, emissiveIntensity: 2.2, roughness: 0.35 });
+  var geos = {
+    caja: mergedBoxGeo([
+      [0.95, 0.95, 0.95, 0, 0.48, 0, 0x9a6a3f],
+      [1.02, 0.14, 1.02, 0, 0.92, 0, 0x7c5228],
+      [1.0, 0.16, 0.2, 0, 0.48, 0.44, 0xb98a52],
+      [1.0, 0.16, 0.2, 0, 0.48, -0.44, 0xb98a52],
+      [0.2, 0.16, 1.0, 0.44, 0.48, 0, 0x8a5f36],
+      [0.2, 0.16, 1.0, -0.44, 0.48, 0, 0x8a5f36]]),
+    farol: mergedBoxGeo([
+      [0.62, 0.22, 0.62, 0, 0.11, 0, 0x767c92],
+      [0.3, 0.85, 0.3, 0, 0.62, 0, 0x8d8fa3],
+      [0.66, 0.14, 0.66, 0, 1.08, 0, 0x767c92],
+      [0.58, 0.5, 0.12, 0, 1.4, 0.26, 0x8d8fa3],
+      [0.58, 0.5, 0.12, 0, 1.4, -0.26, 0x8d8fa3],
+      [0.12, 0.5, 0.58, 0.26, 1.4, 0, 0x8d8fa3],
+      [0.12, 0.5, 0.58, -0.26, 1.4, 0, 0x8d8fa3],
+      [0.85, 0.16, 0.85, 0, 1.74, 0, 0x5d6276, 0, Math.PI / 4, 0],
+      [0.24, 0.22, 0.24, 0, 1.92, 0, 0x767c92]]),
+    estatua: mergedBoxGeo([
+      [0.9, 0.34, 0.9, 0, 0.17, 0, 0x767c92],
+      [0.62, 0.75, 0.5, 0, 0.72, 0, 0x9aa0b4],
+      [0.5, 0.46, 0.46, 0, 1.32, 0, 0xaab0c2],
+      [0.14, 0.42, 0.1, -0.18, 1.72, 0, 0x9aa0b4, 0, 0, 0.28],
+      [0.14, 0.42, 0.1, 0.18, 1.72, 0, 0x9aa0b4, 0, 0, -0.28],
+      [0.2, 0.7, 0.2, 0, 0.62, -0.42, 0x8d93a8, -0.5, 0, 0],
+      [0.34, 0.14, 0.34, 0, 1.02, 0.3, 0x767c92]])
+  };
+  var coreGeo = new THREE.BoxGeometry(0.34, 0.36, 0.34);
+  var orbGeo = new THREE.SphereGeometry(0.15, 10, 8);
+  PROP_DEFS.forEach(function (def, idx) {
+    var type = def[0], zone = def[1], x = def[2], z = def[3];
+    var group = new THREE.Group();
+    var y = B.groundH(x, z);
+    group.position.set(x, y, z);
+    group.rotation.y = (idx * 1.37) % (Math.PI * 2);
+    var mesh = new THREE.Mesh(geos[type], mat);
+    mesh.castShadow = true; mesh.receiveShadow = true;
+    group.add(mesh);
+    if (type === 'farol') {
+      var core = new THREE.Mesh(coreGeo, coreMat);
+      core.position.y = 1.4; group.add(core);
+    } else if (type === 'estatua') {
+      var orb = new THREE.Mesh(orbGeo, orbMat);
+      orb.position.set(0, 1.24, 0.34); group.add(orb);
+    }
+    scene.add(group);
+    var prop = { type: type, zone: zone, x: x, z: z, y: y,
+      group: group, hp: type === 'estatua' ? 2 : 1, broken: false,
+      hitT: 0, popT: 0, baseRot: group.rotation.y };
+    props.push(prop);
+    if (B.registerCull) B.registerCull(group, x, z, 58,
+      (function (pr) { return function () { return pr.broken; }; })(prop));
+  });
+  /* pools: fragmentos / orbes / escombros (1 call cada uno, solo activos) */
+  fragPool = makePool(new THREE.InstancedMesh(
+    new THREE.BoxGeometry(1, 1, 1),
+    new THREE.MeshStandardMaterial({ roughness: 0.9 }), 96));
+  orbPool = makePool(new THREE.InstancedMesh(
+    new THREE.SphereGeometry(0.14, 10, 8),
+    new THREE.MeshBasicMaterial({ color: 0xffffff }), 64));
+  var dGeo = new THREE.BufferGeometry();
+  dGeo.setAttribute('position',
+    new THREE.BufferAttribute(new Float32Array(260 * 3), 3));
+  dGeo.setAttribute('color',
+    new THREE.BufferAttribute(new Float32Array(260 * 3), 3));
+  debrisPool = new THREE.Points(dGeo, new THREE.PointsMaterial({
+    size: 0.1, vertexColors: true, transparent: true, opacity: 0.95,
+    depthWrite: false }));
+  debrisPool.frustumCulled = false; debrisPool.visible = false;
+  debrisPool.renderOrder = 8;
+  scene.add(debrisPool);
+}
+function makePool(mesh) {
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  mesh.frustumCulled = false; mesh.visible = false; mesh.count = 0;
+  mesh.renderOrder = 8;
+  var white = new THREE.Color(1, 1, 1);
+  for (var i = 0; i < mesh.instanceMatrix.count; i++)
+    mesh.setColorAt(i, white);
+  scene.add(mesh);
+  return mesh;
+}
+var frags = [], orbs = [], debris = [];
+var _m4 = null, _q = null, _v = null, _sv = null, _col = null;
+function spawnDebris(x, y, z, palette, n, speed) {
+  for (var i = 0; i < n; i++) {
+    if (debris.length >= 260) debris.shift();
+    var a = Math.random() * Math.PI * 2, sp = speed * (0.4 + Math.random());
+    debris.push({ x: x, y: y, z: z,
+      vx: Math.cos(a) * sp, vy: 1.6 + Math.random() * 2.6,
+      vz: Math.sin(a) * sp, life: 0.7 + Math.random() * 0.7,
+      color: palette[(Math.random() * palette.length) | 0] });
+  }
+}
+function spawnOrbs(x, y, z, type) {
+  var gold = type === 'estatua' ? 9 + ((Math.random() * 4) | 0) :
+    type === 'farol' ? 5 + ((Math.random() * 3) | 0) :
+    4 + ((Math.random() * 3) | 0);
+  var list = [];
+  for (var i = 0; i < gold; i++) list.push('oro');
+  if (type === 'farol' && Math.random() < 0.35) list.push('cura');
+  if (type === 'estatua') { list.push('medidor'); list.push('medidor'); }
+  list.forEach(function (kind, i) {
+    if (orbs.length >= 64) return;
+    var a = i / list.length * Math.PI * 2 + Math.random() * 0.6;
+    orbs.push({ kind: kind, x: x, y: y, z: z,
+      vx: Math.cos(a) * (1.4 + Math.random() * 1.6),
+      vy: 3.2 + Math.random() * 1.8,
+      vz: Math.sin(a) * (1.4 + Math.random() * 1.6),
+      t: -i * 0.045, phase: Math.random() * 6.28 });
+  });
+}
+function breakProp(prop, dirX, dirZ) {
+  prop.hp--;
+  var cy = prop.y + (prop.type === 'caja' ? 0.6 : 1.2);
+  if (prop.hp > 0) {
+    prop.hitT = 0.28;
+    spawnDebris(prop.x, cy, prop.z, PROP_PALETTE[prop.type], 10, 2.2);
+    impactLight(prop.x, cy, prop.z, 0xffd166, 12);
+    return false;
+  }
+  prop.broken = true; prop.group.visible = false;
+  stats.propsBroken = (stats.propsBroken || 0) + 1;
+  lastCombatT = state.time;
+  meter = clamp(meter + 3, 0, 100);
+  if (player.stylePts != null) player.stylePts += 3;
+  var palette = PROP_PALETTE[prop.type];
+  var nf = prop.type === 'estatua' ? 18 : 13;
+  for (var i = 0; i < nf; i++) {
+    if (frags.length >= 96) frags.shift();
+    var a = Math.random() * Math.PI * 2;
+    frags.push({ x: prop.x + (Math.random() - 0.5) * 0.5,
+      y: prop.y + 0.3 + Math.random() * 1.1,
+      z: prop.z + (Math.random() - 0.5) * 0.5,
+      vx: Math.cos(a) * (0.8 + Math.random() * 2.2) + (dirX || 0) * 2.4,
+      vy: 2.6 + Math.random() * 3.4,
+      vz: Math.sin(a) * (0.8 + Math.random() * 2.2) + (dirZ || 0) * 2.4,
+      rx: Math.random() * 6.28, ry: Math.random() * 6.28,
+      wx: (Math.random() - 0.5) * 11, wy: (Math.random() - 0.5) * 11,
+      s: 0.1 + Math.random() * 0.24, life: 1.5 + Math.random() * 0.5,
+      color: palette[(Math.random() * palette.length) | 0] });
+  }
+  spawnDebris(prop.x, cy, prop.z, palette, 26, 3.2);
+  spawnOrbs(prop.x, cy, prop.z, prop.type);
+  impactLight(prop.x, cy, prop.z,
+    prop.type === 'farol' ? 0xffa63e : 0xffd166, 18);
+  addShock(prop.x, cy, prop.z, 2.6, 0.55, 0.45);
+  pulseRadial(0.14);
+  return true;
+}
+function respawnProps(zone) {
+  props.forEach(function (prop) {
+    if (zone && prop.zone !== zone) return;
+    if (!prop.broken && prop.hp >= (prop.type === 'estatua' ? 2 : 1)) return;
+    prop.broken = false;
+    prop.hp = prop.type === 'estatua' ? 2 : 1;
+    prop.popT = 0.35;
+    prop.group.visible = true;
+    spawnDebris(prop.x, prop.y + 0.8, prop.z,
+      [0xffb7d5, 0xffffff], 8, 1.2);
+  });
+}
+var prevSwing = -9, swingCheckT = -1, swingFacing = 0,
+  swingX = 0, swingZ = 0, projPrevDmc = new Map();
+function propsTick(dt, t, zone) {
+  if (!propsOn) return;
+  buildProps();
+  /* golpe de katana: al cambiar lastSwing, chequeo al impacto */
+  if (state.playing && player.lastSwing !== prevSwing) {
+    prevSwing = player.lastSwing; swingCheckT = 0.11;
+    swingFacing = player.facing; /* el auto-target puede girar luego */
+    swingX = player.pos.x; swingZ = player.pos.z;
+  }
+  if (swingCheckT > 0) {
+    swingCheckT -= dt;
+    if (swingCheckT <= 0 && state.playing) {
+      var fx2 = Math.sin(swingFacing), fz2 = Math.cos(swingFacing);
+      var spin = (player.atkKind || '').indexOf('giro') >= 0 ||
+        player.routeName === 'danza';
+      props.forEach(function (prop) {
+        if (prop.broken || prop.zone !== zone) return;
+        var dx = prop.x - swingX, dz = prop.z - swingZ;
+        var d = Math.hypot(dx, dz);
+        if (d > 3.8) return;
+        if (!spin && d > 0.6 && (dx * fx2 + dz * fz2) / d < 0.12) return;
+        breakProp(prop, fx2, fz2);
+      });
+    }
+  }
+  /* proyectiles amigos rompen al pasar; explosiones = shock */
+  var projs = B.projectiles || [], seen = new Set();
+  for (var k = 0; k < projs.length; k++) {
+    var pr = projs[k]; seen.add(pr);
+    var mp = pr.mesh && pr.mesh.position;
+    if (!mp) continue;
+    projPrevDmc.set(pr, { x: mp.x, y: mp.y, z: mp.z, kind: pr.kind || '' });
+    if (pr.friendly || pr.kind === 'fire' || pr.kind === 'meteor') {
+      props.forEach(function (prop) {
+        if (prop.broken) return;
+        if (Math.hypot(prop.x - mp.x, prop.z - mp.z) < 1.15 &&
+            Math.abs(mp.y - (prop.y + 0.9)) < 1.6)
+          breakProp(prop, 0, 0);
+      });
+    }
+  }
+  projPrevDmc.forEach(function (known, pr) {
+    if (seen.has(pr)) return;
+    projPrevDmc.delete(pr);
+    if (known.kind === 'fire' || known.kind === 'meteor')
+      addShock(known.x, known.y, known.z,
+        known.kind === 'meteor' ? 6.5 : 4.2,
+        known.kind === 'meteor' ? 1 : 0.8, 0.6);
+  });
+  /* animacion de props: golpe (shake) y respawn (pop) */
+  props.forEach(function (prop) {
+    if (prop.hitT > 0) {
+      prop.hitT -= dt;
+      prop.group.rotation.z = Math.sin(t * 55) * 0.05 * (prop.hitT / 0.28);
+      if (prop.hitT <= 0) prop.group.rotation.z = 0;
+    }
+    if (prop.popT > 0) {
+      prop.popT -= dt;
+      var pk = clamp(1 - prop.popT / 0.35, 0, 1);
+      var sc = 0.6 + 0.4 * pk + Math.sin(pk * Math.PI) * 0.12;
+      prop.group.scale.set(sc, sc, sc);
+      if (prop.popT <= 0) prop.group.scale.set(1, 1, 1);
+    }
+  });
+  updatePools(dt, t);
+}
+function updatePools(dt, t) {
+  if (!_m4) { _m4 = new THREE.Matrix4(); _q = new THREE.Quaternion();
+    _v = new THREE.Vector3(); _sv = new THREE.Vector3();
+    _col = new THREE.Color(); }
+  /* fragmentos: gravedad + rebote en el suelo */
+  if (fragPool) {
+    for (var i = frags.length - 1; i >= 0; i--) {
+      var f = frags[i];
+      f.life -= dt;
+      if (f.life <= 0) { frags.splice(i, 1); continue; }
+      f.vy -= 15 * dt;
+      f.x += f.vx * dt; f.y += f.vy * dt; f.z += f.vz * dt;
+      f.rx += f.wx * dt; f.ry += f.wy * dt;
+      var gy = B.groundH(f.x, f.z) + f.s * 0.5;
+      if (f.y < gy) {
+        f.y = gy;
+        if (Math.abs(f.vy) > 1.1) { f.vy = -f.vy * 0.38; f.vx *= 0.7; f.vz *= 0.7; }
+        else { f.vy = 0; f.vx *= 0.86; f.vz *= 0.86; f.wx *= 0.7; f.wy *= 0.7; }
+      }
+    }
+    fragPool.count = frags.length;
+    fragPool.visible = frags.length > 0;
+    frags.forEach(function (f, i) {
+      var sc = f.s * clamp(f.life / 0.35, 0, 1);
+      _q.setFromEuler(new THREE.Euler(f.rx, f.ry, 0));
+      _m4.compose(_v.set(f.x, f.y, f.z), _q, _sv.set(sc, sc * 0.7, sc));
+      fragPool.setMatrixAt(i, _m4);
+      fragPool.setColorAt(i, _col.set(f.color));
+    });
+    if (frags.length) {
+      fragPool.instanceMatrix.needsUpdate = true;
+      if (fragPool.instanceColor) fragPool.instanceColor.needsUpdate = true;
+    }
+  }
+  /* orbes: salen, flotan y vuelan a Zeta (oro/cura/medidor) */
+  if (orbPool) {
+    for (var j = orbs.length - 1; j >= 0; j--) {
+      var o = orbs[j];
+      o.t += dt;
+      if (o.t < 0) continue;
+      var tx = player.pos.x, ty = player.pos.y + 1.25, tz = player.pos.z;
+      var dx = tx - o.x, dy = ty - o.y, dz = tz - o.z;
+      var d = Math.hypot(dx, dy, dz);
+      if (o.t < 0.42) {
+        o.vy -= 7.5 * dt;
+        o.x += o.vx * dt; o.y += o.vy * dt; o.z += o.vz * dt;
+        var ogy = B.groundH(o.x, o.z) + 0.35;
+        if (o.y < ogy) { o.y = ogy; o.vy = Math.abs(o.vy) * 0.4; }
+      } else {
+        var sp = 5 + (o.t - 0.42) * 26;
+        o.x += dx / Math.max(d, 0.01) * sp * dt;
+        o.y += dy / Math.max(d, 0.01) * sp * dt +
+          Math.sin(t * 9 + o.phase) * 0.35 * dt;
+        o.z += dz / Math.max(d, 0.01) * sp * dt;
+      }
+      if (d < 0.75 && o.t > 0.42) {
+        orbs.splice(j, 1);
+        stats.orbs = (stats.orbs || 0) + 1;
+        if (o.kind === 'oro') { state.gold = (state.gold || 0) + 1; }
+        else if (o.kind === 'cura')
+          player.hp = Math.min(player.maxHp, player.hp + 5);
+        else meter = clamp(meter + 6, 0, 100);
+        continue;
+      }
+      if (o.t > 6) orbs.splice(j, 1); /* red de seguridad */
+    }
+    var visOrbs = orbs.filter(function (o) { return o.t >= 0; });
+    orbPool.count = visOrbs.length;
+    orbPool.visible = visOrbs.length > 0;
+    visOrbs.forEach(function (o, i) {
+      var s2 = 1 + Math.sin(t * 10 + o.phase) * 0.22;
+      _q.identity();
+      _m4.compose(_v.set(o.x, o.y, o.z), _q, _sv.set(s2, s2 * 1.35, s2));
+      orbPool.setMatrixAt(i, _m4);
+      if (o.kind === 'oro') _col.setRGB(2.3, 0.62, 0.34);
+      else if (o.kind === 'cura') _col.setRGB(0.45, 2.1, 0.75);
+      else _col.setRGB(2.0, 1.15, 1.65);
+      orbPool.setColorAt(i, _col);
+    });
+    if (visOrbs.length) {
+      orbPool.instanceMatrix.needsUpdate = true;
+      if (orbPool.instanceColor) orbPool.instanceColor.needsUpdate = true;
+    }
+  }
+  /* escombros */
+  if (debrisPool) {
+    for (var q = debris.length - 1; q >= 0; q--) {
+      var db = debris[q];
+      db.life -= dt;
+      if (db.life <= 0) { debris.splice(q, 1); continue; }
+      db.vy -= 12 * dt;
+      db.x += db.vx * dt; db.y += db.vy * dt; db.z += db.vz * dt;
+      var dgy = B.groundH(db.x, db.z) + 0.05;
+      if (db.y < dgy) { db.y = dgy; db.vy = Math.abs(db.vy) * 0.3; }
+    }
+    var pa = debrisPool.geometry.attributes.position;
+    var ca = debrisPool.geometry.attributes.color;
+    debris.forEach(function (db, i) {
+      pa.setXYZ(i, db.x, db.y, db.z);
+      _col.set(db.color);
+      ca.setXYZ(i, _col.r, _col.g, _col.b);
+    });
+    debrisPool.geometry.setDrawRange(0, debris.length);
+    debrisPool.visible = debris.length > 0;
+    if (debris.length) { pa.needsUpdate = true; ca.needsUpdate = true; }
+  }
+}
+
+/* ---------- DOF de evento + fuentes de distorsion por frame ---------- */
+var prevZoneDmc = '', prevPlaying = false, introT = 0;
+function fxTick(dt, t, zone) {
+  if (zone !== prevZoneDmc) {
+    var first = !prevZoneDmc;
+    prevZoneDmc = zone;
+    loadHdri(zone);
+    if (!first) respawnProps(zone); /* reentrar en zona = props nuevos */
+  }
+  if (state.playing && !prevPlaying) { introT = 1.25; respawnProps(null); }
+  prevPlaying = !!state.playing;
+  if (introT > 0) introT -= dt;
+  envFade = damp(envFade, 1, 3.2, dt);
+  /* DOF real solo en finish/intro (M2/D2 lo aplica el composer) */
+  var dofAmt = 0;
+  if (!state.playing) dofAmt = 0.75;
+  else if (introT > 0) dofAmt = 0.75 * clamp(introT / 1.25, 0, 1);
+  if (finishT > 0) {
+    var fp = clamp(1 - finishT / 1.3, 0, 1);
+    dofAmt = Math.max(dofAmt, clamp(Math.min(fp * 4, (1 - fp) * 3), 0, 1));
+  }
+  FX.dof = reduced ? 0 : dofAmt;
+  FX.focus = Math.max(2.5, Math.hypot(
+    camera.position.x - player.pos.x,
+    camera.position.y - (player.pos.y + 1.4),
+    camera.position.z - player.pos.z));
+  /* fuentes: slash en curso + shocks (trigger/finish/explosiones) */
+  var sources = [];
+  if (state.playing && player.atkAnim > 0.03) {
+    var dur = player.atkAnimDur || 0.32;
+    var prog = clamp(1 - player.atkAnim / dur, 0, 1);
+    var fxx = Math.sin(player.facing), fzz = Math.cos(player.facing);
+    sources.push({ kind: 'slash',
+      x: player.pos.x + fxx * 1.8, y: player.pos.y + 1.35,
+      z: player.pos.z + fzz * 1.8, r: 2.4,
+      amp: 0.95 * Math.sin(Math.PI * prog),
+      ang: player.facing + ((player.comboStep || 0) % 2 ? -0.75 : 0.75),
+      phase: t * 2.6 });
+  }
+  for (var i = shocks.length - 1; i >= 0; i--) {
+    var sh = shocks[i];
+    sh.t += dt;
+    if (sh.t >= sh.dur) { shocks.splice(i, 1); continue; }
+    var k = sh.t / sh.dur;
+    sources.push({ kind: 'ring', x: sh.x, y: sh.y, z: sh.z,
+      r: sh.r * (0.35 + 0.85 * k),
+      amp: sh.amp * Math.sin(Math.PI * Math.min(1, k * 1.15)),
+      phase: k * 2.2 });
+  }
+  FX.sources = sources;
+  propsTick(dt, t, zone);
+}
 
 window.__astraDMC = {
   version: stats.version,
@@ -4365,7 +5523,24 @@ window.__astraDMC = {
       triggerT: Math.round(triggerT * 10) / 10, finishT: Math.round(finishT * 10) / 10,
       ibl: iblOk, envI: scene.environmentIntensity,
       post: !!(CA.stats && CA.stats.postOn), bloom: !!CA.bloomOn,
-      tier: tierNow() };
+      tier: tierNow(),
+      ao: !!(CA.stats && CA.stats.aoOn),
+      dof: Math.round(FX.dof * 100) / 100,
+      dofAllowed: !!(CA.stats && CA.stats.dofAllowed),
+      distortAllowed: !!(CA.stats && CA.stats.distortAllowed),
+      distortSources: FX.sources.length,
+      watchdogStage: CA.stats ? CA.stats.watchdogStage || 0 : 0,
+      hdri: hdriCurrent || 'room',
+      hdriLoaded: Object.keys(hdriCache),
+      propsBroken: stats.propsBroken, orbs: stats.orbs,
+      propsAlive: props.filter(function (pr) { return !pr.broken; }).length,
+      intros: stats.intros, results: stats.results, defeats: stats.defeats,
+      intro: intro ? intro.type + (intro.short ? '-corta' : '-completa') : null,
+      result: !!result,
+      cancels: player.cancelCount || 0,
+      jumpCancels: player.jumpCancels || 0,
+      cancelOpen: !!(player.atkAnim > 0 && player.cancelOpen),
+      bufferedCancel: player.bufferedCancel || null };
   },
   setPost: function (mode, opts) { if (CA.setPost) CA.setPost(mode, opts); },
   activateTrigger: activateTrigger,
@@ -4376,7 +5551,45 @@ window.__astraDMC = {
     hurtPenalty = 0; meter = 100;
   },
   debugTrigger: function () { meter = 100; return activateTrigger(); },
-  debugFinish: function () { startFinish(null); }
+  debugFinish: function () { startFinish(null); },
+  /* QA: forzar intro de un jefe activo / saltarla (entradas reales
+     en el harness; esto solo documenta el estado) */
+  /* QA: retener intro/resultado para captura (latencia SwiftShader) */
+  debugHoldIntro: function (ms) {
+    if (intro) intro.dur += ms || 6000;
+    return !!intro;
+  },
+  debugHoldResult: function (ms) {
+    if (result) result.dur += (ms || 6000) / 1000;
+    return !!result;
+  },
+  debugClearResult: function () {
+    result = null; resultEl.classList.remove('show');
+  },
+  debugIntroState: function () {
+    return { intro: intro ? intro.type : null,
+      short: intro ? intro.short : null, seen: Object.keys(introSeen),
+      paused: !!state.paused };
+  },
+  props: function () {
+    buildProps();
+    return { broken: stats.propsBroken, orbs: stats.orbs,
+      list: props.map(function (pr) {
+        return { type: pr.type, zone: pr.zone, x: pr.x, z: pr.z,
+          hp: pr.hp, broken: pr.broken };
+      }) };
+  },
+  debugBreakNearest: function () {
+    buildProps();
+    var best = null, bd = 1e9;
+    props.forEach(function (pr) {
+      if (pr.broken) return;
+      var d = Math.hypot(pr.x - player.pos.x, pr.z - player.pos.z);
+      if (d < bd) { bd = d; best = pr; }
+    });
+    if (best) { best.hp = 1; breakProp(best, 0, -1); }
+    return best ? best.type : null;
+  }
 };
 })();
 

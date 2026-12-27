@@ -217,8 +217,30 @@ creado usando assets de ambientCG.com, CC0 1.0.
   https://ambientcg.com/view?id=RoofingTiles013A
   (zip 1K-JPG SHA-256 `d2718f7b70f61b14ce68a8682f26ee9386223a530687d09428c6025fc4925101`).
 
+## HDRI por zona nivel DMC-2 — `assets/mundo/hdri-*.jpg.b64` (2026-12-27)
+
+HDRIs **CC0 1.0** de **Poly Haven** (https://polyhaven.com/license:
+todos sus assets son CC0, redistribuibles sin crédito). Se usa el
+JPEG tonemapped equirectangular oficial de cada HDRI, reducido a
+1024×512 con ligero desenfoque (solo alimenta el IBL/PMREM, no se
+muestra como fondo) y codificado base64. Crédito de cortesía:
+
+- hdri-valle: «Meadow 2» de Sergej Majboroda, CC0 1.0,
+  https://polyhaven.com/a/meadow_2 (tonemapped JPG 8192×4096,
+  51148187 B, SHA-256 `c1ef3ab28fb1f127c54b8fdf2ea99ec43c033837c4517c74637a9897cfdfaa96`).
+- hdri-aldea: «Bamboo Tunnel» de Dimitrios Savva y Jarod Guest,
+  CC0 1.0, https://polyhaven.com/a/bamboo_tunnel (tonemapped JPG
+  8192×4096, 63406032 B, SHA-256 `5d0c4822eabfa9dc333e0189e5c3065d33544f6df81967ea5540efa732129c18`).
+- hdri-lago: «Lakeside Night» de Greg Zaal y Jarod Guest, CC0 1.0,
+  https://polyhaven.com/a/lakeside_night (tonemapped JPG 8192×4096,
+  37837303 B, SHA-256 `d2e7fa9569b5d9920b53476bce13d26ec7dc04a69ad099a9f941d0c3cf781fa5`).
+- hdri-templo: «Forest Cave» de Andreas Mischok, CC0 1.0,
+  https://polyhaven.com/a/forest_cave (tonemapped JPG 8192×4096,
+  15719786 B, SHA-256 `c473c40444d8d814797c4af5d52a185205e0c92dde10551d494981a43423789a`).
+
 ## Propio
 
 - `assets-ca.js`, `tools/optimizar-vrm.py` y los props procedurales
-  (zanpakuto, sombrero, cola, arco, martillo, bastón, katana de Kaede)
+  (zanpakuto, sombrero, cola, arco, martillo, bastón, katana de Kaede,
+  props rompibles farol/caja/estatua del nivel DMC-2)
   son código/modelado propio del proyecto.

@@ -194,6 +194,29 @@ ligero realce de color. Crédito de cortesía:
 - tex-madera (vigas del templo): «rough_wood», CC0 1.0, https://polyhaven.com/a/rough_wood (diffuse 1k: https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/rough_wood/rough_wood_diff_1k.jpg). Original 567074 B, SHA-256 `abc46d8e3163d911220f4ec3a4043b68d2b0c6d750513f80871211acfefb2a98`.
 - tex-acantilado (techo del templo): «cliff_side», CC0 1.0, https://polyhaven.com/a/cliff_side (diffuse 1k: https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/cliff_side/cliff_side_diff_1k.jpg). Original 859756 B, SHA-256 `5c6858541108fc34e5726ecf4d8d942d6301155c489e7341619260f2909570c5`.
 
+## Texturas PBR nivel DMC — `assets/mundo/pbr-*.jpg.b64` (2026-12-26)
+
+Sets PBR **CC0 1.0** de **ambientCG** (https://docs.ambientcg.com/license/:
+«All ambientCG assets are provided under the Creative Commons CC0 1.0
+Universal License… You can include the raw files in your project, for
+example a video game», verificado el 2026-12-26). Descargados en 1K JPG
+desde ambientcg.com, reducidos a 512×512 JPEG (color/normalGL/
+roughness/AO según set) y codificados base64. Crédito de cortesía:
+creado usando assets de ambientCG.com, CC0 1.0.
+
+- pbr-adoquin (suelo del templo): «PavingStones128»,
+  https://ambientcg.com/view?id=PavingStones128
+  (zip 1K-JPG SHA-256 `0a507f47fa86318ded7c128c1b7548ac5d6a50ae233905c2015dc2f704ac0d35`).
+- pbr-roca (muros del templo): «Rock051»,
+  https://ambientcg.com/view?id=Rock051
+  (zip 1K-JPG SHA-256 `036c5c18beb3c63cca9411c898d3a42a6a0dd923b5672ee35b021cd81b888aa9`).
+- pbr-tablones (vigas del templo): «Planks037A»,
+  https://ambientcg.com/view?id=Planks037A
+  (zip 1K-JPG SHA-256 `df255df16475bad251f194eb173017c46d5354d572348d435808717c478cf144`).
+- pbr-teja (normal/roughness de tejados Hanamori): «RoofingTiles013A»,
+  https://ambientcg.com/view?id=RoofingTiles013A
+  (zip 1K-JPG SHA-256 `d2718f7b70f61b14ce68a8682f26ee9386223a530687d09428c6025fc4925101`).
+
 ## Propio
 
 - `assets-ca.js`, `tools/optimizar-vrm.py` y los props procedurales

@@ -15470,6 +15470,10 @@ window.__astraBridge={scene:scene,camera:camera,renderer:renderer,hero:hero,
   dungeon:dungeon,campfires:campfires,chests:chests,signs:signs,questLanterns:questLanterns,
   lakeGroup:lakeGroup,duelArena:duelArena,forgeParts:forgeParts,
   projectiles:projectiles,settings:settings,
+  sun:sun,hemi:hemi,fill:fill,sky:sky,anim:ANIM,
+  slowMo:doSlowMo,
+  getLock:function(){return lockTarget;},
+  getAuto:function(){return (typeof autoTarget!=='undefined')?autoTarget:null;},
   registerCull:function(obj,x,z,r,hideIf){registerCull(obj,x,z,r,hideIf);
     cullables[cullables.length-1].origR=r||88;},
   onFrame:[]};

@@ -34,16 +34,18 @@ var scene = B.scene, camera = B.camera, renderer = B.renderer;
 var hero = B.hero, player = B.player, state = B.state;
 
 var CA = {
-  version: 'ruta-ca-5-vfx-r4', ready: false, phase: 'inicio',
+  version: 'nivel-dmc-1', ready: false, phase: 'inicio',
   loaded: {}, errors: [], placed: 0, hiddenMeshes: 0,
-  vrm: null, bloomMode: 'auto', bloomOn: false,
+  vrm: null, bloomMode: 'auto', bloomOn: false, postMode: 'auto',
   stats: {}, pose: {}, startedAt: performance.now()
 };
 window.__astraCA = CA;
 try {
   var q = new URLSearchParams(window.location.search);
   if (q.get('bloom') === '0') CA.bloomMode = 'off';
-  if (q.get('bloom') === '1') CA.bloomMode = 'on';
+  if (q.get('bloom') === '1') { CA.bloomMode = 'on'; CA.postMode = 'on'; }
+  if (q.get('post') === '0') CA.postMode = 'off';
+  if (q.get('post') === '1') CA.postMode = 'on';
   if (q.get('ca') === '0') { CA.phase = 'desactivado por ?ca=0'; return; }
 } catch (e) { /* sin query: auto */ }
 
@@ -108,7 +110,7 @@ function loadTemplate(key, url) {
       loader.parse(b64ToBuffer(text), '', resolve, reject);
     });
   }).then(function (gltf) {
-    try { prepareWorldMaterials(gltf.scene); } catch (e) { /* material raro: se usa tal cual */ }
+    try { prepareWorldMaterials(gltf.scene, key); } catch (e) { /* material raro: se usa tal cual */ }
     CA.loaded[key] = url;
     return gltf;
   }).catch(function (err) {
@@ -117,26 +119,130 @@ function loadTemplate(key, url) {
   });
   return templates[key];
 }
-function prepareWorldMaterials(root) {
+/* Nivel DMC: contraste PBR por rol. Antes se aplastaba todo a
+   roughness>=0.85/metalness=0 y el IBL no tenía nada que reflejar.
+   Ahora: metal/laca/agua/cristal brillan, piedra/madera/follaje
+   mate con envMapIntensity propio, emisivos HDR (>1) para que el
+   bloom selectivo (threshold 0.82) coja solo energía. Personajes:
+   se respeta su roughness salvo piel/cloth; metal solo si el
+   nombre lo dice (el metallicFactor 0.4 del GLB en piel era ruido). */
+var dmcWindUniform = { value: 0 };
+window.__astraDMC_WIND = dmcWindUniform;
+function dmcWind(m) {
+  if (m.userData && m.userData.dmcWind) return;
+  if (m.userData) m.userData.dmcWind = true;
+  var prev = m.onBeforeCompile;
+  m.onBeforeCompile = function (shader, rend) {
+    if (prev) prev(shader, rend);
+    shader.uniforms.uDmcWindT = dmcWindUniform;
+    shader.vertexShader = 'uniform float uDmcWindT;\n' + shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      '#include <begin_vertex>\n' +
+      'float dmcH = smoothstep(1.2, 4.6, position.y);\n' +
+      'float dmcPh = uDmcWindT * 1.35 + (modelMatrix * vec4(0.0,0.0,0.0,1.0)).x * 0.35' +
+      ' + (modelMatrix * vec4(0.0,0.0,0.0,1.0)).z * 0.27;\n' +
+      '#ifdef USE_INSTANCING\n' +
+      'dmcPh += instanceMatrix[3].x * 0.35 + instanceMatrix[3].z * 0.27;\n' +
+      '#endif\n' +
+      'transformed.x += sin(dmcPh) * 0.055 * dmcH;\n' +
+      'transformed.z += cos(dmcPh * 0.83) * 0.040 * dmcH;');
+  };
+  m.customProgramCacheKey = function () { return 'astra-dmc-wind1'; };
+}
+/* Rim cálido + SSS falso para MeshToon (Zeta/Kaede ignoran el IBL):
+   fresnel emisivo suave que sube con el Sakura Trigger. */
+var dmcRimUniforms = {
+  uDmcRimColor: { value: new THREE.Color(1.0, 0.72, 0.55) },
+  uDmcRimAmt: { value: 0.30 },
+  uDmcTrigger: { value: 0 }
+};
+window.__astraDMC_RIM = dmcRimUniforms;
+function dmcToonRim(m) {
+  if (!m || (m.userData && m.userData.dmcRim)) return m;
+  if (m.userData) m.userData.dmcRim = true;
+  m.onBeforeCompile = function (shader) {
+    shader.uniforms.uDmcRimColor = dmcRimUniforms.uDmcRimColor;
+    shader.uniforms.uDmcRimAmt = dmcRimUniforms.uDmcRimAmt;
+    shader.uniforms.uDmcTrigger = dmcRimUniforms.uDmcTrigger;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>',
+        '#include <common>\nvarying vec3 vDmcN; varying vec3 vDmcW;')
+      .replace('#include <worldpos_vertex>',
+        '#include <worldpos_vertex>\nvDmcN = normalize(mat3(modelMatrix) * ' +
+        '(objectNormal)); vDmcW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>',
+        '#include <common>\nuniform vec3 uDmcRimColor; uniform float uDmcRimAmt;' +
+        ' uniform float uDmcTrigger; varying vec3 vDmcN; varying vec3 vDmcW;')
+      .replace('#include <opaque_fragment>',
+        'float dmcFres = pow(1.0 - abs(dot(normalize(vDmcN), ' +
+        'normalize(cameraPosition - vDmcW))), 2.6);' +
+        'outgoingLight += uDmcRimColor * dmcFres * (uDmcRimAmt + uDmcTrigger * 0.85);\n' +
+        '#include <opaque_fragment>');
+  };
+  m.customProgramCacheKey = function () { return 'astra-dmc-rim1'; };
+  return m;
+}
+function prepareWorldMaterials(root, key) {
   var maxAniso = 1;
   try { maxAniso = Math.min(4, renderer.capabilities.getMaxAnisotropy()); } catch (e) {}
+  var isChar = /^(slime|goblin|mago|cultista|lobo|arquera|yuna|ren|goro|oni|guardian|kaede|zorro|fantasma|esqueleto|zeta)/.test(key || '');
   root.traverse(function (o) {
     if (!o.isMesh || !o.material) return;
     (Array.isArray(o.material) ? o.material : [o.material]).forEach(function (m) {
       if (m.map) m.map.anisotropy = maxAniso;
-      if ('roughness' in m) m.roughness = Math.max(m.roughness || 0, 0.85);
-      if ('metalness' in m) m.metalness = 0;
-      var n = m.name || '';
-      if (n === 'hm_roof_teal' && m.color) m.color.setRGB(0.52, 0.64, 0.88); /* teal -> pizarra azulada */
+      var n = (m.name || '').toLowerCase();
+      if (!('roughness' in m)) return;
+      var origRough = (m.roughness == null ? 0.85 : m.roughness);
+      /* valores por defecto: respetar el GLB con suelo/techo sanos */
+      m.roughness = clamp(origRough, isChar ? 0.34 : 0.45, 0.97);
+      m.metalness = 0;
+      m.envMapIntensity = isChar ? 0.5 : 0.55;
+      if (/gold|brass|copper/.test(n)) {
+        m.metalness = 0.95; m.roughness = 0.28; m.envMapIntensity = 1.25;
+      } else if (/iron|steel|metal|chain|blade|katana/.test(n)) {
+        m.metalness = 0.90; m.roughness = 0.36; m.envMapIntensity = 1.30;
+      } else if (/lacquer/.test(n)) { /* laca: brillo profundo tipo DMC */
+        m.metalness = 0.05; m.roughness = 0.32; m.envMapIntensity = 1.0;
+      } else if (/roof|tile|slate/.test(n)) {
+        m.metalness = 0.04; m.roughness = 0.52; m.envMapIntensity = 0.80;
+      } else if (/water|pond|glass|crystal|gem|ice/.test(n)) {
+        m.metalness = 0; m.roughness = 0.10; m.envMapIntensity = 1.55;
+      } else if (/stone|rock|marble|plaster|concrete|grey_floor|darkgrey/.test(n)) {
+        m.roughness = 0.84; m.envMapIntensity = 0.42;
+      } else if (/cedar|wood|plank|bamboo|bark/.test(n)) {
+        m.roughness = /bamboo/.test(n) ? 0.48 : 0.72;
+        m.envMapIntensity = /bamboo/.test(n) ? 0.75 : 0.45;
+      } else if (/sakura|pine|moss|wisteria|leaves|leaf|grass|flower|bush/.test(n)) {
+        m.roughness = 0.95; m.envMapIntensity = 0.28;
+        dmcWind(m); /* follaje instanciado con viento (uniform compartido) */
+      } else if (/skin|face|body/.test(n) && isChar) {
+        m.roughness = 0.52; m.envMapIntensity = 0.55; /* piel: SSS falso vía rim */
+      } else if (/eye/.test(n)) {
+        m.roughness = 0.16; m.envMapIntensity = 1.1;
+      } else if (/leather|brown|vest|worker/.test(n) && isChar) {
+        m.roughness = 0.58; m.envMapIntensity = 0.6;
+      } else if (/straw|rope|paper|cloth|sail|bag/.test(n)) {
+        m.roughness = 0.92; m.envMapIntensity = 0.32;
+      }
+      if (n === 'hm_roof_teal' && m.color) m.color.setRGB(0.52, 0.64, 0.88);
       if ((n === 'hm_lamp_glow' || n === 'hm_paper_white') && m.emissive) {
-        m.emissive.setHex(0xffaa33); m.emissiveIntensity = 0.85;
+        m.emissive.setHex(0xffaa33); m.emissiveIntensity = 1.6; /* HDR: bloom */
         if (m.map) m.emissiveMap = m.map;
       }
       if (n === 'hm_shoji_paper' && m.emissive) {
-        m.emissive.setHex(0xffb35c); m.emissiveIntensity = 0.32;
+        m.emissive.setHex(0xffb35c); m.emissiveIntensity = 1.0;
         if (m.map) m.emissiveMap = m.map;
       }
-      if (n === 'hm_water' && m.emissive) { m.emissive.setHex(0x155e86); m.emissiveIntensity = 0.45; }
+      if (n === 'hm_water' && m.emissive) {
+        m.emissive.setHex(0x155e86); m.emissiveIntensity = 0.9;
+      }
+      if (/fire|flame|lava|ember/.test(n) && m.emissive) {
+        m.emissive.setHex(0xff7a29); m.emissiveIntensity = 1.9;
+      }
+      if (/crystal|gem|mineral/.test(n) && m.emissive && m.emissive.getHex() !== 0) {
+        m.emissiveIntensity = Math.max(m.emissiveIntensity || 0, 1.7);
+      }
     });
   });
 }
@@ -587,10 +693,24 @@ var TEX_ASSETS = {
   texAdoquin: 'assets/mundo/tex-adoquin.jpg.b64',
   texMuro: 'assets/mundo/tex-muro.jpg.b64',
   texMadera: 'assets/mundo/tex-madera.jpg.b64',
-  texAcantilado: 'assets/mundo/tex-acantilado.jpg.b64'
+  texAcantilado: 'assets/mundo/tex-acantilado.jpg.b64',
+  /* nivel DMC: sets PBR CC0 ambientCG a 512 (color/normalGL/
+     roughness/AO), ver LICENSES.md. Viajan como .jpg.b64. */
+  pbrAdoquinColor: 'assets/mundo/pbr-adoquin-color.jpg.b64',
+  pbrAdoquinNormal: 'assets/mundo/pbr-adoquin-normalgl.jpg.b64',
+  pbrAdoquinRough: 'assets/mundo/pbr-adoquin-roughness.jpg.b64',
+  pbrAdoquinAO: 'assets/mundo/pbr-adoquin-ambientocclusion.jpg.b64',
+  pbrRocaColor: 'assets/mundo/pbr-roca-color.jpg.b64',
+  pbrRocaNormal: 'assets/mundo/pbr-roca-normalgl.jpg.b64',
+  pbrRocaRough: 'assets/mundo/pbr-roca-roughness.jpg.b64',
+  pbrRocaAO: 'assets/mundo/pbr-roca-ambientocclusion.jpg.b64',
+  pbrTablonesColor: 'assets/mundo/pbr-tablones-color.jpg.b64',
+  pbrTablonesNormal: 'assets/mundo/pbr-tablones-normalgl.jpg.b64',
+  pbrTablonesRough: 'assets/mundo/pbr-tablones-roughness.jpg.b64',
+  pbrTablonesAO: 'assets/mundo/pbr-tablones-ambientocclusion.jpg.b64'
 };
 var texCache = {};
-function wTexture(key, repeat) {
+function wTexture(key, repeat, linear) {
   if (texCache[key]) return texCache[key];
   texCache[key] = fetch(TEX_ASSETS[key]).then(function (res) {
     if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -604,7 +724,7 @@ function wTexture(key, repeat) {
       new THREE.TextureLoader().load(url, function (tex) {
         tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
         if (repeat) tex.repeat.set(repeat, repeat);
-        if (THREE.SRGBColorSpace) tex.colorSpace = THREE.SRGBColorSpace;
+        if (!linear && THREE.SRGBColorSpace) tex.colorSpace = THREE.SRGBColorSpace;
         try { tex.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy()); } catch (e) {}
         CA.loaded[key] = TEX_ASSETS[key];
         resolve(tex);
@@ -624,6 +744,75 @@ function wApplyTex(mesh, tex, colorMul) {
   if (colorMul && mesh.material.color) mesh.material.color.setRGB(colorMul, colorMul, colorMul);
   mesh.material.needsUpdate = true;
 }
+/* Nivel DMC: set PBR completo (color+normal+roughness+AO) sobre
+   una superficie grande vista de cerca (templo). roughness=1 porque
+   el mapa multiplica; aoMap en canal 0 (mismo UV que el color).
+   El material se registra para escalar normalScale por tier. */
+function wApplyPbr(mesh, set, colorMul) {
+  if (!mesh || !mesh.material || !set) return;
+  mesh.material = mesh.material.clone();
+  var m = mesh.material;
+  m.map = set[0]; m.normalMap = set[1]; m.roughnessMap = set[2];
+  if (set[3]) { m.aoMap = set[3]; m.aoMapIntensity = 0.85; }
+  m.roughness = 1; m.metalness = 0; m.envMapIntensity = 0.55;
+  if (m.normalScale) m.normalScale.set(0.75, 0.75);
+  if (colorMul && m.color) m.color.setRGB(colorMul, colorMul, colorMul);
+  m.needsUpdate = true;
+  (window.__astraDMC_NORMALS = window.__astraDMC_NORMALS || []).push(m);
+}
+function wPbrSet(prefix, repeat) {
+  return Promise.all([
+    wTexture(prefix + 'Color', repeat),
+    wTexture(prefix + 'Normal', repeat, true),
+    wTexture(prefix + 'Rough', repeat, true),
+    wTexture(prefix + 'AO', repeat, true)
+  ]);
+}
+/* Relieve derivado en canvas desde la foto CC0 del terreno:
+   normal+roughness sin bytes nuevos (Sobel sobre luminancia). */
+function wDeriveRelief(mesh, tex) {
+  try {
+    var img = tex.image; if (!img || !img.width) return;
+    var S = 256, c = document.createElement('canvas'); c.width = c.height = S;
+    var g = c.getContext('2d'); g.drawImage(img, 0, 0, S, S);
+    var src = g.getImageData(0, 0, S, S).data;
+    var lum = new Float32Array(S * S);
+    for (var i = 0; i < S * S; i++)
+      lum[i] = (src[i * 4] * 0.3 + src[i * 4 + 1] * 0.59 + src[i * 4 + 2] * 0.11) / 255;
+    var nc = document.createElement('canvas'); nc.width = nc.height = S;
+    var rc = document.createElement('canvas'); rc.width = rc.height = S;
+    var ng = nc.getContext('2d'), rg = rc.getContext('2d');
+    var nImg = ng.createImageData(S, S), rImg = rg.createImageData(S, S);
+    for (var y = 0; y < S; y++) for (var x = 0; x < S; x++) {
+      var xm = (x - 1 + S) % S, xp = (x + 1) % S;
+      var ym = (y - 1 + S) % S, yp = (y + 1) % S;
+      var dx = (lum[y * S + xp] - lum[y * S + xm]) * 1.6;
+      var dy = (lum[yp * S + x] - lum[ym * S + x]) * 1.6;
+      var inv = 1 / Math.sqrt(dx * dx + dy * dy + 1);
+      var o = (y * S + x) * 4;
+      nImg.data[o] = (-dx * inv * 0.5 + 0.5) * 255;
+      nImg.data[o + 1] = (dy * inv * 0.5 + 0.5) * 255;
+      nImg.data[o + 2] = inv * 255; nImg.data[o + 3] = 255;
+      var rough = clamp(1.02 - lum[y * S + x] * 0.35, 0.62, 1) * 255;
+      rImg.data[o] = rImg.data[o + 1] = rImg.data[o + 2] = rough;
+      rImg.data[o + 3] = 255;
+    }
+    ng.putImageData(nImg, 0, 0); rg.putImageData(rImg, 0, 0);
+    function mk(cv) {
+      var t = new THREE.CanvasTexture(cv);
+      t.wrapS = t.wrapT = THREE.RepeatWrapping;
+      t.repeat.copy(tex.repeat);
+      return t;
+    }
+    var m = mesh.material;
+    m.normalMap = mk(nc); m.roughnessMap = mk(rc);
+    m.roughness = 1; m.envMapIntensity = 0.35;
+    if (m.normalScale) m.normalScale.set(0.35, 0.35);
+    m.userData.dmcNormalFactor = 0.4;
+    m.needsUpdate = true;
+    (window.__astraDMC_NORMALS = window.__astraDMC_NORMALS || []).push(m);
+  } catch (e) { /* sin relieve: queda la foto plana */ }
+}
 
 /* ---------- pasos por zona ---------- */
 function wTerrainSky() {
@@ -631,7 +820,8 @@ function wTerrainSky() {
     wTexture('texHierba', 64).then(function (tex) {
       /* terreno: foto CC0 de hierba × color por vértice (arena,
          plaza y caminos conservan su tinte de zona) */
-      if (HARVEST.ground) wApplyTex(HARVEST.ground, tex, 1.9);
+      if (HARVEST.ground) { wApplyTex(HARVEST.ground, tex, 1.9);
+        wDeriveRelief(HARVEST.ground, tex); }
     }),
     wLoad('montanas').then(function (gltf) {
       var tr = HARVEST.mountains.map(function (m, i) {
@@ -1018,18 +1208,36 @@ function wTemple() {
   var g = D.group, DZ = -170;
   var jobs = [];
   /* suelo/muros/techo con texturas CC0 de piedra */
-  jobs.push(Promise.all([wTexture('texAdoquin', 7), wTexture('texMuro', 3),
-    wTexture('texAcantilado', 5), wTexture('texMadera', 4)]).then(function (tex) {
+  /* nivel DMC: sets PBR CC0 ambientCG (adoquín/roca/tablones) con
+     normal+roughness+AO; techo acantilado Poly Haven como antes */
+  jobs.push(Promise.all([wPbrSet('pbrAdoquin', 7), wPbrSet('pbrRoca', 3),
+    wTexture('texAcantilado', 5), wPbrSet('pbrTablones', 4)]).then(function (tex) {
     wMeshes(g).forEach(function (o) {
       var p = o.geometry.parameters || {};
       if (o.geometry.type === 'PlaneGeometry' && p.width > 20 && o.position.y < 1)
-        wApplyTex(o, tex[0], 0.85);
+        wApplyPbr(o, tex[0], 0.92);
       else if (o.geometry.type === 'PlaneGeometry' && p.width > 20)
         wApplyTex(o, tex[2], 0.4);
       else if (o.geometry.type === 'BoxGeometry' && Math.abs(p.height - 5.2) < 0.01)
-        wApplyTex(o, tex[1], 0.72);
+        wApplyPbr(o, tex[1], 0.78);
       else if (o.geometry.type === 'BoxGeometry' && p.width > 20 && Math.abs(p.height - 0.38) < 0.01)
-        wApplyTex(o, tex[3], 0.62);
+        wApplyPbr(o, tex[3], 0.70);
+    });
+  }).catch(function () {
+    /* fallback: fotos Poly Haven de la ronda 3 */
+    return Promise.all([wTexture('texAdoquin', 7), wTexture('texMuro', 3),
+      wTexture('texAcantilado', 5), wTexture('texMadera', 4)]).then(function (tex) {
+      wMeshes(g).forEach(function (o) {
+        var p = o.geometry.parameters || {};
+        if (o.geometry.type === 'PlaneGeometry' && p.width > 20 && o.position.y < 1)
+          wApplyTex(o, tex[0], 0.85);
+        else if (o.geometry.type === 'PlaneGeometry' && p.width > 20)
+          wApplyTex(o, tex[2], 0.4);
+        else if (o.geometry.type === 'BoxGeometry' && Math.abs(p.height - 5.2) < 0.01)
+          wApplyTex(o, tex[1], 0.72);
+        else if (o.geometry.type === 'BoxGeometry' && p.width > 20 && Math.abs(p.height - 0.38) < 0.01)
+          wApplyTex(o, tex[3], 0.62);
+      });
     });
   }));
   /* pilares -> columnas GLB instanciadas (18, 2 draw calls) */
@@ -1327,6 +1535,7 @@ function tuneVrmMaterials(root) {
     else if (n.indexOf('Hair') >= 0) m.color.setRGB(0.92, 0.96, 1.12);  /* pelo negro con brillo azulado */
     else if (n.indexOf('EyeIris') >= 0) { m.emissive = new THREE.Color(0x1d4ed8); m.emissiveIntensity = 0.35; }
     if (src.transparent) { m.depthWrite = false; o.renderOrder = 3; }
+    dmcToonRim(m); /* rim cálido/SSS falso: el toon ignora el IBL */
     seen[src.uuid] = m;
     o.material = m;
   });
@@ -1349,7 +1558,7 @@ function buildZanpakuto() {
   bladeGeo.translate(0, 0, -0.008);
   var blade = new THREE.Mesh(bladeGeo, new THREE.MeshStandardMaterial({
     color: 0xdff4ff, metalness: 0.85, roughness: 0.22,
-    emissive: 0x67e8f9, emissiveIntensity: 0.05
+    emissive: 0x67e8f9, emissiveIntensity: 0.35
   }));
   blade.castShadow = false;
   g.add(blade);
@@ -2333,6 +2542,7 @@ function attachKaede(gltf, enemy) {
     else if (n.indexOf('Hair') >= 0) m.color.setRGB(4.6, 5.0, 5.8); /* pelo oscuro -> plateado */
     else if (n.indexOf('EyeIris') >= 0) { m.emissive = new THREE.Color(0xd97706); m.emissiveIntensity = 0.4; }
     if (src.transparent) { m.depthWrite = false; o.renderOrder = 3; }
+    dmcToonRim(m);
     seen[src.uuid] = m;
     o.material = m;
   });
@@ -2571,58 +2781,182 @@ CA.forceCharacters = function () { startPhase2(); return startCharactersB(); };
    sombras espaciadas y adaptativo siguen funcionando); un watchdog
    con el intervalo real entre frames apaga el bloom si cuesta caro.
    ================================================================ */
-var composer = null, bloomPass = null, bloomActive = false, inComposer = false;
+var composer = null, bloomPass = null, finalPass = null;
+var bloomActive = false, postActive = false, inComposer = false;
 var origRender = renderer.render.bind(renderer);
-var bloomFailed = false, bloomWatchdogOff = false, frameEmaMs = 16.7, slowMs = 0, lastTickT = 0;
+var bloomFailed = false, watchdogStage = 0, watchdogOff = false;
+var frameEmaMs = 16.7, slowMs = 0, lastTickT = 0;
 var lastPixelRatio = renderer.getPixelRatio();
+var bloomBoost = 1;
+/* Pase final fusionado nivel DMC (tras OutputPass, en sRGB):
+   FXAA (el móvil gana AA) + aberración cromática radial sutil +
+   grading por zona (lift/gain/split-tone/saturación/contraste) +
+   viñeta + grano + radial blur de evento + letterbox de finish +
+   flash de impacto. Un solo pase RGBA8 para todo el look. */
+var DMC_FINAL_SHADER = {
+  uniforms: {
+    tDiffuse: { value: null },
+    uTexel: { value: new THREE.Vector2(1 / 390, 1 / 844) },
+    uTime: { value: 0 }, uFxaa: { value: 1 }, uCA: { value: 0.7 },
+    uGrain: { value: 0.014 }, uVig: { value: 0.34 },
+    uSat: { value: 1.12 }, uContrast: { value: 1.06 },
+    uLift: { value: new THREE.Vector3(0.012, 0.004, 0.016) },
+    uGain: { value: new THREE.Vector3(1.04, 1.0, 1.02) },
+    uShadowTint: { value: new THREE.Vector3(0.96, 0.92, 1.10) },
+    uHighTint: { value: new THREE.Vector3(1.06, 1.0, 0.94) },
+    uRadial: { value: 0 }, uLetterbox: { value: 0 },
+    uTrigger: { value: 0 }, uFlash: { value: 0 },
+    uFlashColor: { value: new THREE.Vector3(1.0, 0.75, 0.85) }
+  },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv;' +
+    ' gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: [
+    'uniform sampler2D tDiffuse;',
+    'uniform vec2 uTexel; uniform float uTime;',
+    'uniform float uFxaa; uniform float uCA; uniform float uGrain;',
+    'uniform float uVig; uniform float uSat; uniform float uContrast;',
+    'uniform vec3 uLift; uniform vec3 uGain;',
+    'uniform vec3 uShadowTint; uniform vec3 uHighTint;',
+    'uniform float uRadial; uniform float uLetterbox;',
+    'uniform float uTrigger; uniform float uFlash; uniform vec3 uFlashColor;',
+    'varying vec2 vUv;',
+    'float dmcLuma(vec3 c){ return dot(c, vec3(0.299, 0.587, 0.114)); }',
+    'vec3 dmcSample(vec2 uv){',
+    '  vec2 d = uv - 0.5;',
+    '  float ca = uCA * dot(d, d) * 2.2;',
+    '  vec3 c;',
+    '  c.r = texture2D(tDiffuse, uv + d * ca * 0.0035).r;',
+    '  c.g = texture2D(tDiffuse, uv).g;',
+    '  c.b = texture2D(tDiffuse, uv - d * ca * 0.0035).b;',
+    '  return c;',
+    '}',
+    'void main(){',
+    '  vec2 uv = vUv;',
+    '  vec3 col;',
+    '  if (uRadial > 0.003) {',
+    '    vec2 dir = (0.5 - uv) * uRadial * 0.055;',
+    '    col = vec3(0.0);',
+    '    for (int i = 0; i < 8; i++) {',
+    '      col += dmcSample(uv + dir * (float(i) / 7.0));',
+    '    }',
+    '    col /= 8.0;',
+    '  } else if (uFxaa > 0.01) {',
+    '    vec3 cC = dmcSample(uv);',
+    '    float lC = dmcLuma(cC);',
+    '    float lN = dmcLuma(texture2D(tDiffuse, uv + vec2(0.0, uTexel.y)).rgb);',
+    '    float lS = dmcLuma(texture2D(tDiffuse, uv - vec2(0.0, uTexel.y)).rgb);',
+    '    float lE = dmcLuma(texture2D(tDiffuse, uv + vec2(uTexel.x, 0.0)).rgb);',
+    '    float lW = dmcLuma(texture2D(tDiffuse, uv - vec2(uTexel.x, 0.0)).rgb);',
+    '    float lMin = min(lC, min(min(lN, lS), min(lE, lW)));',
+    '    float lMax = max(lC, max(max(lN, lS), max(lE, lW)));',
+    '    float range = lMax - lMin;',
+    '    if (range < max(0.0312, lMax * 0.125)) {',
+    '      col = cC;',
+    '    } else {',
+    '      vec2 dir = vec2(-((lN + lS) - (lE + lW)), (lE + lW) - (lN + lS));',
+    '      float dirMin = min(abs(dir.x), abs(dir.y)) * 0.25 + 0.0078125;',
+    '      dir = clamp(dir / dirMin, -8.0, 8.0) * uTexel;',
+    '      vec3 cA = 0.5 * (texture2D(tDiffuse, uv + dir * (1.0 / 3.0 - 0.5)).rgb +',
+    '                       texture2D(tDiffuse, uv + dir * (2.0 / 3.0 - 0.5)).rgb);',
+    '      vec3 cB = cA * 0.5 + 0.25 * (texture2D(tDiffuse, uv + dir * -0.5).rgb +',
+    '                                   texture2D(tDiffuse, uv + dir * 0.5).rgb);',
+    '      float lB = dmcLuma(cB);',
+    '      col = (lB < lMin || lB > lMax) ? cA : cB;',
+    '      col = mix(cC, col, uFxaa);',
+    '    }',
+    '  } else {',
+    '    col = dmcSample(uv);',
+    '  }',
+    '  /* grading: lift/gain + split-tone + contraste S + saturación */',
+    '  col = col * uGain + uLift * (1.0 - col);',
+    '  float lum = dmcLuma(col);',
+    '  col *= mix(uShadowTint, uHighTint, smoothstep(0.12, 0.85, lum));',
+    '  col = mix(vec3(lum), col, uSat + uTrigger * 0.10);',
+    '  col = clamp((col - 0.5) * uContrast + 0.5, 0.0, 1.0);',
+    '  col += uTrigger * vec3(0.045, -0.012, 0.030) * (1.0 - lum);',
+    '  /* viñeta + grano + flash de impacto */',
+    '  vec2 vd = uv - 0.5;',
+    '  float vig = 1.0 - uVig * smoothstep(0.18, 0.72, dot(vd, vd) * 1.9);',
+    '  col *= vig;',
+    '  float hash = fract(sin(dot(uv * vec2(1234.5, 987.6) + uTime * 60.0,',
+    '    vec2(12.9898, 78.233))) * 43758.5453);',
+    '  col += (hash - 0.5) * uGrain * (1.0 - lum);',
+    '  col += uFlashColor * uFlash * (1.0 - length(vd));',
+    '  /* letterbox de finish */',
+    '  float bar = smoothstep(uLetterbox, uLetterbox + 0.012, uv.y) *',
+    '              smoothstep(uLetterbox, uLetterbox + 0.012, 1.0 - uv.y);',
+    '  col *= bar;',
+    '  gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);',
+    '}'
+  ].join('\n')
+};
+function dmcSharedUniforms() {
+  return window.__astraDMC_UNIFORMS || null;
+}
+function syncFinalUniforms() {
+  if (!finalPass) return;
+  var shared = dmcSharedUniforms();
+  if (shared) {
+    for (var k in shared) {
+      if (k !== 'tDiffuse' && finalPass.uniforms[k]) finalPass.uniforms[k] = shared[k];
+    }
+  }
+  var pr = renderer.getPixelRatio();
+  var w = Math.max(2, window.innerWidth * pr), h = Math.max(2, window.innerHeight * pr);
+  finalPass.uniforms.uTexel.value.set(1 / w, 1 / h);
+}
 function createComposer() {
   if (composer) return true;
   try {
-    if (!THREE.EffectComposer || !THREE.RenderPass || !THREE.UnrealBloomPass || !THREE.OutputPass) {
-      CA.errors.push('bloom: pases no disponibles en el bundle');
+    if (!THREE.EffectComposer || !THREE.RenderPass || !THREE.UnrealBloomPass ||
+        !THREE.OutputPass || !THREE.ShaderPass) {
+      CA.errors.push('post: pases no disponibles en el bundle');
       return false;
     }
     var isMobile = !!(window.__astraPerf && window.__astraPerf.isMobile);
     var w = window.innerWidth, h = window.innerHeight;
     var rt = new THREE.WebGLRenderTarget(w, h, {
       type: THREE.HalfFloatType,
-      samples: isMobile ? 0 : 4 /* MSAA en escritorio; en móvil manda el presupuesto */
+      samples: isMobile ? 0 : 4 /* MSAA escritorio; móvil: FXAA del pase final */
     });
     composer = new THREE.EffectComposer(renderer, rt);
     composer.setPixelRatio(renderer.getPixelRatio());
     composer.addPass(new THREE.RenderPass(scene, camera));
     bloomPass = new THREE.UnrealBloomPass(
-      new THREE.Vector2(Math.max(2, w / 2), Math.max(2, h / 2)), 0.38, 0.55, 0.82);
+      new THREE.Vector2(Math.max(2, w / 2), Math.max(2, h / 2)), 0.42, 0.55, 0.80);
+    bloomPass.enabled = false;
     composer.addPass(bloomPass);
     composer.addPass(new THREE.OutputPass());
+    finalPass = new THREE.ShaderPass(DMC_FINAL_SHADER);
+    composer.addPass(finalPass);
+    syncFinalUniforms();
     CA.stats.bloomSamples = isMobile ? 0 : 4;
     return true;
   } catch (e) {
-    CA.errors.push('bloom: ' + (e && e.message ? e.message : e));
+    CA.errors.push('post: ' + (e && e.message ? e.message : e));
     composer = null;
     return false;
   }
 }
 /* Ojo: WebGLRenderer.render es propiedad de instancia (no del prototipo) y
    perf ya lo envolvió, así que los pases internos del composer también pasan
-   por el wrapper de perf. Eso abarata su EMA (mide entre pases), por lo que
-   hay un watchdog propio con el intervalo real entre frames: si el bloom
-   hace que el frame real pase de ~45 ms sostenidos, se apaga solo. */
+   por el wrapper de perf. Watchdog propio en dos etapas con el intervalo
+   real entre frames: 1) fuera bloom, 2) fuera todo el post. */
 renderer.render = function (sc, cam) {
   if (inComposer) return origRender(sc, cam);
-  if (bloomActive && composer) {
+  if (postActive && composer) {
     inComposer = true;
     try {
       composer.render();
     } catch (e) {
-      bloomActive = false;
-      CA.bloomOn = false;
+      postActive = false; bloomActive = false;
+      CA.bloomOn = false; CA.stats.postOn = false;
       if (!bloomFailed) {
         bloomFailed = true;
-        CA.errors.push('bloom desactivado tras error: ' + (e && e.message ? e.message : e));
+        CA.errors.push('post desactivado tras error: ' + (e && e.message ? e.message : e));
       }
       inComposer = false;
-      renderer.setRenderTarget(null); /* si no, el frame se queda en el RT del composer */
+      renderer.setRenderTarget(null);
       return origRender(sc, cam);
     }
     inComposer = false;
@@ -2634,14 +2968,23 @@ window.addEventListener('resize', function () {
   if (!composer) return;
   composer.setPixelRatio(renderer.getPixelRatio());
   composer.setSize(window.innerWidth, window.innerHeight);
+  syncFinalUniforms();
 });
 CA.setBloom = function (mode) {
   CA.bloomMode = mode;
-  bloomFailed = false;
-  bloomWatchdogOff = false;
-  slowMs = 0;
-  tierTimer = 99; /* reevaluar en el siguiente frame */
+  if (mode === 'on') CA.postMode = 'on';
+  watchdogStage = 0; slowMs = 0;
+  tierTimer = 99;
 };
+CA.setPost = function (mode, opts) {
+  CA.postMode = mode;
+  bloomFailed = false;
+  watchdogStage = 0; slowMs = 0;
+  watchdogOff = !!(opts && opts.watchdog === false);
+  CA.stats.watchdogOff = watchdogOff;
+  tierTimer = 99;
+};
+CA.setBloomBoost = function (v) { bloomBoost = Math.max(1, v || 1); };
 
 /* ---------- tick por frame (hook del puente) ---------- */
 var tierTimer = 99, phase2Started = false, phase2Promise = null, criticalPromise = null;
@@ -2653,19 +2996,27 @@ function caTick(dt) {
        capa a 250 ms para que un frame lentísimo también alimente la EMA
        (antes frameMs>=1000 quedaba fuera y el watchdog nunca actuaba). */
     if (frameMs < 2000) frameEmaMs = frameEmaMs * 0.92 + Math.min(frameMs, 250) * 0.08;
-    if (bloomActive && frameMs < 2000 && frameEmaMs > 45) {
+    if (postActive && !watchdogOff && frameMs < 2000 && frameEmaMs > 45) {
       slowMs += Math.min(frameMs, 1000);
-      if (slowMs > 3000 && !bloomWatchdogOff) {
-        bloomWatchdogOff = true;
-        bloomActive = false;
-        CA.bloomOn = false;
-        CA.stats.bloomWatchdogOff = true;
+      if (slowMs > 3000 && watchdogStage === 0 && bloomActive) {
+        watchdogStage = 1; slowMs = 0; /* etapa 1: fuera bloom, queda FXAA/grading */
+        CA.stats.watchdogStage = 1;
+      } else if (slowMs > 3000 && frameEmaMs > 58) {
+        watchdogStage = 2; slowMs = 0; /* etapa 2: fuera todo el post */
+        CA.stats.watchdogStage = 2;
       }
     } else slowMs = 0;
   }
   lastTickT = nowT;
   CA.stats.frameEmaMs = Math.round(frameEmaMs * 10) / 10;
   if (dt > 0) { try { charTick(dt); } catch (e) { /* personajes: no romper el frame */ } }
+  dmcWindUniform.value = state.time || 0;
+  var dmcU = dmcSharedUniforms();
+  if (dmcU) dmcRimUniforms.uDmcTrigger.value = dmcU.uTrigger.value;
+  if (bloomPass) {
+    bloomBoost = Math.max(1, bloomBoost * Math.exp(-1.8 * Math.max(dt, 0)));
+    bloomPass.strength = 0.42 * bloomBoost;
+  }
   if (vrmRoot && dt > 0) {
     var info = computeTarget(dt, state.time);
     var rate = info.attacking ? 34 : 18;
@@ -2684,16 +3035,27 @@ function caTick(dt) {
     var tier = null;
     try { tier = window.__astraPerf && window.__astraPerf.snapshot().tier; } catch (e) {}
     CA.stats.tier = tier;
-    var want = !bloomFailed && !bloomWatchdogOff && (CA.bloomMode === 'on' ||
-      (CA.bloomMode === 'auto' && (tier === 'D2' || tier === 'M2')));
-    if (want && !composer) want = createComposer();
-    bloomActive = !!(want && composer);
+    /* nivel DMC: pase final en todos los tiers (M0/M1 ganan AA y
+       grading); bloom solo M2/D2. Watchdog: etapa 1 sin bloom,
+       etapa 2 sin post. */
+    var wantPost = !bloomFailed && watchdogStage < 2 &&
+      (CA.postMode === 'on' || CA.postMode === 'auto');
+    if (wantPost && !composer) wantPost = createComposer();
+    postActive = !!(wantPost && composer);
+    var wantBloom = postActive && watchdogStage < 1 &&
+      (CA.bloomMode === 'on' ||
+       (CA.bloomMode === 'auto' && (tier === 'D2' || tier === 'M2')));
+    bloomActive = !!wantBloom;
+    if (bloomPass) bloomPass.enabled = bloomActive;
     CA.bloomOn = bloomActive;
+    CA.stats.postOn = postActive;
     if (composer && renderer.getPixelRatio() !== lastPixelRatio) {
       lastPixelRatio = renderer.getPixelRatio();
       composer.setPixelRatio(lastPixelRatio);
       composer.setSize(window.innerWidth, window.innerHeight);
+      syncFinalUniforms();
     }
+    if (finalPass) syncFinalUniforms();
   }
 }
 B.onFrame.push(caTick);
@@ -3300,3 +3662,721 @@ window.__astraVFX = {
   }
 };
 })();
+
+/* ================================================================
+   NIVEL DMC — gramática visual Devil May Cry (2026-12-26)
+   Pase final fusionado (grading/FXAA/CA/viñeta/grano/radial) en el
+   composer de la ruta C+A + IBL PMREM + luz de impacto pooled +
+   rango de estilo D-SSS + Sakura Trigger + finish cinematográfico
+   + cámara de dos sujetos. No toca gameplay, daño ni guardado:
+   observa estado por el puente y ajusta imagen/cámara antes del
+   render. ?dmc=0 lo desactiva; ?post=0/1 y ?bloom=0/1 mandan en
+   el composer. Tiers: bloom solo M2/D2; M0/M1 ganan FXAA+grading
+   +IBL sin pasadas caras; watchdog en dos etapas en el composer.
+   ================================================================ */
+(function () {
+'use strict';
+var B = window.__astraBridge;
+if (!B || typeof THREE === 'undefined') return;
+var CA = window.__astraCA || {};
+try {
+  if (new URLSearchParams(window.location.search).get('dmc') === '0') {
+    if (CA.setPost) CA.setPost('off');
+    return;
+  }
+} catch (e) { /* sin query */ }
+var scene = B.scene, camera = B.camera, renderer = B.renderer;
+var player = B.player, state = B.state;
+var reduced = !!(window.matchMedia &&
+  window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+function lerp(a, b, t) { return a + (b - a) * t; }
+function damp(cur, target, rate, dt) { return lerp(cur, target, 1 - Math.exp(-rate * dt)); }
+
+/* ---------- uniforms compartidos del pase final ---------- */
+var U = window.__astraDMC_UNIFORMS || (window.__astraDMC_UNIFORMS = {
+  tDiffuse: { value: null },
+  uTexel: { value: new THREE.Vector2(1 / 390, 1 / 844) },
+  uTime: { value: 0 },
+  uFxaa: { value: 1 }, uCA: { value: 0.7 }, uGrain: { value: 0.014 },
+  uVig: { value: 0.34 }, uSat: { value: 1.12 }, uContrast: { value: 1.06 },
+  uLift: { value: new THREE.Vector3(0.012, 0.004, 0.016) },
+  uGain: { value: new THREE.Vector3(1.04, 1.0, 1.02) },
+  uShadowTint: { value: new THREE.Vector3(0.96, 0.92, 1.10) },
+  uHighTint: { value: new THREE.Vector3(1.06, 1.0, 0.94) },
+  uRadial: { value: 0 }, uLetterbox: { value: 0 },
+  uTrigger: { value: 0 }, uFlash: { value: 0 },
+  uFlashColor: { value: new THREE.Vector3(1.0, 0.75, 0.85) }
+});
+
+/* ---------- IBL: PMREM RoomEnvironment (ya en el bundle, 0 KB) ----------
+   Luz indirecta horneada estilo RE Engine gameplay: relleno
+   especular para metal/laca/agua/cristal. Zeta/Kaede MeshToon lo
+   ignoran (rim falso aparte); la intensidad por zona se ajusta en
+   el tick (templo casi apagado para no lavar la penumbra). */
+var iblOk = false;
+try {
+  if (THREE.PMREMGenerator && THREE.RoomEnvironment) {
+    var pmrem = new THREE.PMREMGenerator(renderer);
+    var envScene = new THREE.RoomEnvironment();
+    var envRT = pmrem.fromScene(envScene, 0.04);
+    scene.environment = envRT.texture;
+    if ('environmentIntensity' in scene) scene.environmentIntensity = 0.55;
+    pmrem.dispose();
+    envScene.traverse(function (o) {
+      if (o.geometry) o.geometry.dispose();
+      if (o.material) o.material.dispose();
+    });
+    iblOk = true;
+  }
+} catch (e) { iblOk = false; }
+
+/* ---------- luces de impacto pooled (el truco DMC más barato) ----------
+   2 PointLight sin sombra reutilizadas; la segunda es la luz del
+   Sakura Trigger mientras dura. Fuera del inventario perf a
+   propósito (como G2/VFX): coste = 2 luces más en el shader. */
+var impactLights = [];
+for (var li = 0; li < 2; li++) {
+  var pl = new THREE.PointLight(0xffd166, 0, 11, 2);
+  pl.position.set(0, -50, 0);
+  scene.add(pl);
+  impactLights.push(pl);
+}
+var lightCursor = 0;
+function impactLight(x, y, z, color, peak) {
+  var l = impactLights[lightCursor];
+  if (triggerT > 0 && lightCursor === 1) l = impactLights[0];
+  lightCursor = (lightCursor + 1) % 2;
+  l.position.set(x, y, z);
+  l.color.set(color);
+  l.intensity = Math.max(l.intensity, peak);
+}
+
+/* ---------- aura Sakura Trigger + partículas ascendentes ---------- */
+var auraMat = new THREE.ShaderMaterial({
+  transparent: true, depthWrite: false, side: THREE.DoubleSide,
+  blending: THREE.AdditiveBlending,
+  uniforms: { uTime: { value: 0 }, uAmt: { value: 0 } },
+  vertexShader: [
+    'varying vec2 vUv; varying vec3 vN; varying vec3 vW;',
+    'void main(){ vUv=uv; vN=normalize(mat3(modelMatrix)*normal);',
+    ' vec4 wp=modelMatrix*vec4(position,1.0); vW=wp.xyz;',
+    ' gl_Position=projectionMatrix*viewMatrix*wp; }'
+  ].join('\n'),
+  fragmentShader: [
+    'uniform float uTime; uniform float uAmt;',
+    'varying vec2 vUv; varying vec3 vN; varying vec3 vW;',
+    'void main(){',
+    ' vec3 V=normalize(cameraPosition-vW);',
+    ' float fres=pow(1.0-abs(dot(normalize(vN),V)),1.6);',
+    ' float stripes=0.55+0.45*sin(vUv.x*44.0+uTime*7.0+vUv.y*9.0);',
+    ' float vert=smoothstep(0.0,0.22,vUv.y)*(1.0-smoothstep(0.62,1.0,vUv.y));',
+    ' vec3 col=mix(vec3(1.0,0.32,0.62),vec3(1.0,0.78,0.35),vUv.y);',
+    ' float a=uAmt*vert*(0.16+0.85*fres)*stripes;',
+    ' gl_FragColor=vec4(col*1.7,a); }'
+  ].join('\n')
+});
+var aura = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.92, 1.22, 3.7, 24, 1, true), auraMat);
+aura.visible = false; aura.renderOrder = 9; aura.frustumCulled = false;
+scene.add(aura);
+/* anillo de explosión al activar (1 mesh reutilizado) */
+var boomMat = new THREE.MeshBasicMaterial({ color: 0xff8fb8, transparent: true,
+  opacity: 0, side: THREE.DoubleSide, depthWrite: false,
+  blending: THREE.AdditiveBlending });
+var boom = new THREE.Mesh(new THREE.RingGeometry(0.82, 1, 48), boomMat);
+boom.rotation.x = -Math.PI / 2; boom.visible = false; boom.renderOrder = 9;
+scene.add(boom);
+var boomT = 1e9;
+/* partículas del trigger: espiral ascendente pooled (1 call, solo activo) */
+var TMAX = 220, tPos = new Float32Array(TMAX * 3), tSeed = [];
+for (var ti = 0; ti < TMAX; ti++) { tSeed.push(Math.random()); tPos[ti * 3 + 1] = -60; }
+var tGeo = new THREE.BufferGeometry();
+tGeo.setAttribute('position', new THREE.BufferAttribute(tPos, 3));
+var tTex = (function () {
+  var c = document.createElement('canvas'); c.width = c.height = 64;
+  var g = c.getContext('2d');
+  var gr = g.createRadialGradient(32, 32, 2, 32, 32, 32);
+  gr.addColorStop(0, 'rgba(255,255,255,1)');
+  gr.addColorStop(0.4, 'rgba(255,255,255,.7)');
+  gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+  return new THREE.CanvasTexture(c);
+})();
+var tPoints = new THREE.Points(tGeo, new THREE.PointsMaterial({
+  size: 0.24, map: tTex, color: 0xffb7d5, transparent: true, opacity: 0.9,
+  depthWrite: false, blending: THREE.AdditiveBlending }));
+tPoints.visible = false; tPoints.frustumCulled = false; tPoints.renderOrder = 9;
+scene.add(tPoints);
+
+/* ---------- niebla baja falsa + haces por zona + decals de desgaste ---------- */
+function mistPlane(opacity) {
+  var m = new THREE.Mesh(new THREE.PlaneGeometry(52, 52), new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false,
+    uniforms: { uColor: { value: new THREE.Color(0xf6c9d8) },
+      uOpacity: { value: opacity }, uTime: { value: 0 } },
+    vertexShader: 'varying vec2 vUv; void main(){ vUv=uv;' +
+      ' gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
+    fragmentShader: [
+      'uniform vec3 uColor; uniform float uOpacity; uniform float uTime;',
+      'varying vec2 vUv;',
+      'void main(){ vec2 c=vUv-0.5; float d=length(c)*2.0;',
+      ' float n=0.6+0.4*sin(vUv.x*21.0+uTime*0.35)*sin(vUv.y*17.0-uTime*0.28);',
+      ' float a=uOpacity*n*smoothstep(1.0,0.25,d);',
+      ' gl_FragColor=vec4(uColor,a); }'
+    ].join('\n')
+  }));
+  m.rotation.x = -Math.PI / 2; m.renderOrder = 5; m.frustumCulled = false;
+  scene.add(m);
+  return m;
+}
+var mists = [mistPlane(0.10), mistPlane(0.07)];
+mists[1].position.y = 1.4;
+/* haces de luz falsos (solo M2/D2: overdraw transparente) */
+var shaftMat = new THREE.MeshBasicMaterial({ color: 0xffe3b3, transparent: true,
+  opacity: 0.045, side: THREE.DoubleSide, depthWrite: false,
+  blending: THREE.AdditiveBlending });
+var shafts = [];
+[[5, -20], [-52, 52], [-60, 34], [8, -31], [76, 21]].forEach(function (p) {
+  var s = new THREE.Mesh(new THREE.ConeGeometry(3.4, 15, 14, 1, true), shaftMat);
+  s.position.set(p[0], B.groundH(p[0], p[1]) + 7.2, p[1]);
+  s.rotation.z = 0.32; s.renderOrder = 4; s.visible = false;
+  scene.add(s); shafts.push(s);
+});
+/* decals: desgaste/AO de contacto fusionado en 1 draw call */
+(function decals() {
+  var spots = [];
+  var i, z;
+  for (z = -24; z <= 34; z += 3.2) /* camino del valle oscurecido */
+    spots.push([Math.sin(z * 0.16) * 1.1, z, 1.7, 0.16]);
+  [[5, -20, 4.6], [0, 26, 3.4], [-52, 52, 5.2], [76, 21, 5.6], [-60, 34, 4.2],
+   [8, -31, 3.6], [52, 18, 3.0], [-46, 18, 3.0]].forEach(function (s) {
+    spots.push([s[0], s[1], s[2], 0.20]);
+  });
+  var pos = [], col = [], idx = [];
+  spots.forEach(function (s, si) {
+    var y = B.groundH(s[0], s[1]) + 0.06, r = s[2], seg = 14, base = si * (seg + 1);
+    pos.push(s[0], y, s[1]); col.push(0.10, 0.07, 0.12);
+    for (i = 0; i < seg; i++) {
+      var a = i / seg * Math.PI * 2;
+      pos.push(s[0] + Math.cos(a) * r, B.groundH(s[0] + Math.cos(a) * r, s[1] + Math.sin(a) * r) + 0.06,
+        s[1] + Math.sin(a) * r);
+      col.push(0.10, 0.07, 0.12);
+      idx.push(base, base + 1 + i, base + 1 + (i + 1) % seg);
+    }
+  });
+  var g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setIndex(idx);
+  var mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({
+    vertexColors: true, transparent: true, opacity: 0.20, depthWrite: false }));
+  mesh.material.polygonOffset = true; mesh.material.polygonOffsetFactor = -2;
+  mesh.renderOrder = 1; mesh.frustumCulled = false;
+  scene.add(mesh);
+})();
+
+/* ---------- barrido de materiales: contraste PBR + tejado teja ----------
+   Procedural de index.html y clones GLB que prepareWorldMaterials
+   no vio: metal/laca/agua/cristal con envMapIntensity y emisivos
+   HDR para que el bloom seleccione solo energía. Tejado Hanamori
+   recibe normal/roughness CC0 de teja (ambientCG RoofingTiles013A). */
+var swept = new WeakSet(), roofDone = new WeakSet(), roofTex = null;
+function loadTexB64(url, srgb, repeat) {
+  return fetch(url).then(function (r) {
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return r.text();
+  }).then(function (text) {
+    var bin = atob(text.replace(/\s+/g, ''));
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    var objUrl = URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' }));
+    return new Promise(function (resolve, reject) {
+      new THREE.TextureLoader().load(objUrl, function (tex) {
+        tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+        if (repeat) tex.repeat.set(repeat, repeat);
+        if (srgb && THREE.SRGBColorSpace) tex.colorSpace = THREE.SRGBColorSpace;
+        try { tex.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy()); } catch (e) {}
+        resolve(tex);
+      }, undefined, reject);
+    });
+  });
+}
+Promise.all([
+  loadTexB64('assets/mundo/pbr-teja-normalgl.jpg.b64', false, 3),
+  loadTexB64('assets/mundo/pbr-teja-roughness.jpg.b64', false, 3)
+]).then(function (t) { roofTex = t; sweepMaterials(); }).catch(function () {});
+function sweepMaterials() {
+  scene.traverse(function (o) {
+    if (!o.isMesh || !o.material) return;
+    (Array.isArray(o.material) ? o.material : [o.material]).forEach(function (m) {
+      var n = (m.name || '').toLowerCase();
+      if (roofTex && n.indexOf('roof') >= 0 && !roofDone.has(m) && 'roughness' in m) {
+        roofDone.add(m);
+        m.normalMap = roofTex[0]; m.roughnessMap = roofTex[1];
+        m.roughness = 1; m.metalness = 0.04; m.envMapIntensity = 0.75;
+        if (m.normalScale) m.normalScale.set(0.7, 0.7);
+        m.needsUpdate = true;
+        (window.__astraDMC_NORMALS = window.__astraDMC_NORMALS || []).push(m);
+      }
+      if (swept.has(m) || !m.isMeshStandardMaterial) return;
+      swept.add(m);
+      if (m.metalness >= 0.45) { /* oro/hierro/katana procedural */
+        m.roughness = Math.min(m.roughness, 0.34);
+        m.envMapIntensity = 1.3;
+      } else if (m.emissive && m.emissive.getHex() !== 0 && m.emissiveIntensity > 0) {
+        m.emissiveIntensity = Math.min(2.2, m.emissiveIntensity * 1.45);
+        if (m.envMapIntensity == null || m.envMapIntensity === 1) m.envMapIntensity = 0.6;
+      } else if (m.vertexColors) { /* terreno */
+        m.roughness = Math.max(m.roughness, 0.92);
+        m.envMapIntensity = 0.35;
+      } else if (m.envMapIntensity == null || m.envMapIntensity === 1) {
+        m.envMapIntensity = 0.55;
+      }
+    });
+  });
+}
+sweepMaterials();
+
+/* ---------- UI de estilo D-SSS + medidor Sakura Trigger ---------- */
+var css = document.createElement('style');
+css.id = 'astraDmcCss';
+css.textContent = [
+  '#dmcStyle{position:fixed;right:16px;top:20%;z-index:7;text-align:right;pointer-events:none;',
+  ' opacity:0;transition:opacity .35s ease;filter:drop-shadow(0 4px 14px rgba(0,0,0,.65))}',
+  '#dmcRank{font-family:Cinzel,serif;font-weight:900;font-style:italic;font-size:64px;line-height:.9;',
+  ' color:#ffd166;transform:skewX(-8deg);text-shadow:3px 3px 0 rgba(124,45,18,.9),0 0 26px rgba(255,143,184,.55)}',
+  '#dmcRankName{font-size:11px;font-weight:900;letter-spacing:.32em;color:#ffe9f4;margin-top:2px}',
+  '#dmcMeterWrap{width:118px;height:9px;margin:8px 0 0 auto;background:rgba(0,0,0,.6);',
+  ' border:1px solid rgba(255,183,213,.75);border-radius:999px;overflow:hidden;pointer-events:auto;cursor:pointer}',
+  '#dmcMeter{display:block;height:100%;width:0%;background:linear-gradient(90deg,#e11d63,#ff8fb8,#ffd166)}',
+  '#dmcMeterLabel{font-size:9px;font-weight:900;letter-spacing:.26em;color:#ffb7d5;margin-top:3px}',
+  '#dmcStyle.full #dmcMeterWrap{box-shadow:0 0 16px rgba(255,143,184,.95);border-color:#ffd166}',
+  '@media (prefers-reduced-motion:no-preference){',
+  ' #dmcStyle.pop #dmcRank{animation:dmcPop .34s cubic-bezier(.2,1.6,.4,1)}',
+  ' #dmcStyle.full #dmcMeterLabel{animation:dmcPulse .7s ease-in-out infinite}}',
+  '@keyframes dmcPop{0%{transform:skewX(-8deg) scale(1.65) rotate(-4deg)}100%{transform:skewX(-8deg) scale(1)}}',
+  '@keyframes dmcPulse{50%{color:#ffd166}}',
+  '@media (max-width:640px){#dmcStyle{right:12px;top:13.5%}#dmcRank{font-size:36px}#dmcMeterLabel{display:none}}',
+  ' #dmcMeterWrap{width:92px}}'
+].join('\n');
+document.head.appendChild(css);
+var styleEl = document.createElement('div');
+styleEl.id = 'dmcStyle';
+styleEl.innerHTML = '<div id="dmcRank">D</div><div id="dmcRankName"></div>' +
+  '<div id="dmcMeterWrap" title="Sakura Trigger (T)"><i id="dmcMeter"></i></div>' +
+  '<div id="dmcMeterLabel">SAKURA TRIGGER</div>';
+document.body.appendChild(styleEl);
+var rankEl = styleEl.querySelector('#dmcRank');
+var rankNameEl = styleEl.querySelector('#dmcRankName');
+var meterEl = styleEl.querySelector('#dmcMeter');
+var meterLabelEl = styleEl.querySelector('#dmcMeterLabel');
+styleEl.querySelector('#dmcMeterWrap').addEventListener('click', function () {
+  activateTrigger();
+});
+window.addEventListener('keydown', function (ev) {
+  if (ev.key === 't' || ev.key === 'T') activateTrigger();
+});
+
+/* ---------- estado de estilo / trigger / finish ---------- */
+var RANKS = [
+  [132, 'SSS', '¡SSSensacional!', '#ff5f9e'], [112, 'SS', '¡SSádico!', '#ff8fb8'],
+  [92, 'S', '¡Salvaje!', '#ffb347'], [72, 'A', '¡Absoluto!', '#ffd166'],
+  [50, 'B', '¡Brutal!', '#a5f3fc'], [30, 'C', '¡Con clase!', '#a7f3a0'],
+  [12, 'D', '¡Directo!', '#e9d5ff'], [0, '', '', '#ffd166']
+];
+var stats = { impacts: 0, kills: 0, rankUps: 0, triggers: 0, finishes: 0,
+  bestRank: '', version: 'dmc-1' };
+var meter = 0, triggerT = 0, finishT = 0, hurtPenalty = 0;
+var curRank = '', curScore = 0, lastCombatT = -99;
+var routesSeen = {}, enemyPrev = new Map(), prevHp = null, prevRoute = '';
+var radialPulse = 0, flashAmt = 0;
+var grade = { sat: 1.12, con: 1.06, vig: 0.34, env: 0.55,
+  lift: [0.012, 0.004, 0.016], gain: [1.04, 1.0, 1.02],
+  shadow: [0.96, 0.92, 1.10], high: [1.06, 1.0, 0.94] };
+var ZONE_GRADE = {
+  valle: { sat: 1.08, con: 1.04, vig: 0.32, env: 0.38, lift: [0.007, 0.002, 0.009],
+    gain: [1.01, 1.0, 1.0], shadow: [0.97, 0.95, 1.08], high: [1.04, 1.0, 0.96],
+    mist: 0xf6c9d8, mistA: 0.05 },
+  aldea: { sat: 1.07, con: 1.04, vig: 0.30, env: 0.36, lift: [0.008, 0.004, 0.001],
+    gain: [1.02, 1.0, 0.98], shadow: [1.0, 0.97, 1.03], high: [1.05, 1.01, 0.95],
+    mist: 0xf2d8b8, mistA: 0.04 },
+  lago: { sat: 1.10, con: 1.05, vig: 0.34, env: 0.50, lift: [0.001, 0.005, 0.011],
+    gain: [0.99, 1.01, 1.03], shadow: [0.94, 0.98, 1.10], high: [1.01, 1.02, 1.0],
+    mist: 0xb9dcf0, mistA: 0.09 },
+  templo: { sat: 1.05, con: 1.10, vig: 0.50, env: 0.14, lift: [0.005, 0.001, 0.013],
+    gain: [1.01, 1.0, 1.0], shadow: [0.97, 0.95, 1.05], high: [1.05, 1.0, 0.97],
+    mist: 0x8a7fd0, mistA: 0.07 }
+};
+function rankFor(score) {
+  for (var i = 0; i < RANKS.length; i++) if (score >= RANKS[i][0]) return RANKS[i];
+  return RANKS[RANKS.length - 1];
+}
+function enemyColor(e) {
+  if (e.type === 'boss' || e.type === 'guardian') return 0xc084fc;
+  if (e.type === 'duelista') return 0xfbbf24;
+  if (e.type === 'espirituLago' || e.type === 'wolf') return 0x9be7ff;
+  if (e.type === 'slimePink') return 0xff8fb8;
+  return 0xffd166;
+}
+function pulseRadial(v) { if (!reduced) radialPulse = Math.max(radialPulse, v); }
+function pulseFlash(color, v) {
+  if (reduced) return;
+  U.uFlashColor.value.set(color[0], color[1], color[2]);
+  flashAmt = Math.max(flashAmt, v);
+}
+function activateTrigger() {
+  if (!state.playing || triggerT > 0 || meter < 100) return false;
+  triggerT = 8; stats.triggers++;
+  boomT = 0; boom.visible = true;
+  boom.position.set(player.pos.x, player.pos.y + 0.35, player.pos.z);
+  impactLight(player.pos.x, player.pos.y + 1.8, player.pos.z, 0xff8fb8, 30);
+  pulseRadial(0.65); pulseFlash([1.0, 0.62, 0.80], 0.38);
+  if (!reduced) {
+    state.hitStop = Math.max(state.hitStop || 0, 0.09);
+    state.shake = Math.min(0.6, Math.max(state.shake || 0, 0.30));
+    state.fovKick = Math.min(5, Math.max(state.fovKick || 0, 4.2));
+  }
+  return true;
+}
+function startFinish(e) {
+  if (finishT > 0) return;
+  finishT = 1.3; stats.finishes++;
+  if (B.slowMo) B.slowMo(1.15, 0.30);
+  pulseRadial(0.75); pulseFlash([1.0, 0.88, 0.72], 0.34);
+  if (CA.setBloomBoost) CA.setBloomBoost(2.0);
+  if (e) impactLight(e.pos.x, e.pos.y + 1.6, e.pos.z, 0xffd166, 46);
+}
+function onImpact(e, dmg, killed) {
+  stats.impacts++;
+  lastCombatT = state.time;
+  var y = e.pos.y + (e.t && e.t.barY ? e.t.barY * 0.55 : 1.15);
+  var big = killed || dmg >= 70 || e.type === 'boss' ||
+    e.type === 'guardian' || e.type === 'duelista';
+  impactLight(e.pos.x, y, e.pos.z, enemyColor(e), big ? 24 : 14);
+  meter = clamp(meter + dmg / 16 + (killed ? 11 : 0), 0, 100);
+  if (big) pulseRadial(killed ? 0.42 : 0.26);
+  if (killed) {
+    stats.kills++;
+    var bossKill = e.type === 'boss' || e.type === 'guardian' || e.type === 'duelista';
+    if (bossKill || curRank === 'S' || curRank === 'SS' || curRank === 'SSS')
+      startFinish(e);
+  }
+}
+
+/* ---------- cámara de dos sujetos + FOV por contexto + sombra ---------- */
+var camAdj = 0, fovCur = 58;
+var SHADOW_BASE = { M1: 28, M2: 34, D1: 44, D2: 62 };
+function tierNow() {
+  return (CA.stats && CA.stats.tier) ||
+    (window.__astraPerf && window.__astraPerf.snapshot().tier) || 'M1';
+}
+function cameraAndShadow(dt) {
+  var tier = tierNow();
+  var target = (B.getLock && B.getLock()) || (B.getAuto && B.getAuto());
+  var inCombat = state.playing && target && !target.dead &&
+    (player.comboStep > 0 || state.time - (player.lastSwing || -9) < 2.2 ||
+     (B.getLock && B.getLock() === target));
+  var sep = inCombat ? Math.hypot(target.pos.x - player.pos.x,
+    target.pos.z - player.pos.z) : 0;
+  var adjTarget = inCombat ? clamp((sep - 5.5) * 0.20, 0, 1.7) : 0;
+  camAdj = damp(camAdj, adjTarget, 5, dt);
+  if (state.playing && camAdj > 0.01 && inCombat) {
+    /* encuadre de dos sujetos: retrocede y mira al punto medio
+       ponderado hacia Zeta (el lock-on de DMC no pierde a ninguno) */
+    var vx = camera.position.x - player.pos.x;
+    var vz = camera.position.z - player.pos.z;
+    var vl = Math.hypot(vx, vz) || 1;
+    camera.position.x += vx / vl * camAdj;
+    camera.position.z += vz / vl * camAdj;
+    camera.position.y += camAdj * 0.22;
+    var mx = lerp(player.pos.x, target.pos.x, 0.36);
+    var mz = lerp(player.pos.z, target.pos.z, 0.36);
+    var my = lerp(player.pos.y + 2.0, target.pos.y +
+      (target.t && target.t.barY ? target.t.barY * 0.55 : 1.2), 0.36);
+    camera.lookAt(mx, my, mz);
+  }
+  /* FOV: contenido en combate, abierto explorando, trigger/finish */
+  var bossy = inCombat && (target.type === 'boss' || target.type === 'guardian' ||
+    target.type === 'duelista');
+  var fovTarget = !state.playing ? 58 :
+    (bossy ? 52.5 : inCombat ? 54.5 : 58) +
+    (triggerT > 0 ? 3.5 : 0) + (finishT > 0 ? -5 : 0) +
+    (reduced ? 0 : (state.fovKick || 0) * 0.7);
+  fovCur = damp(fovCur, fovTarget, 7, dt);
+  if (Math.abs(camera.fov - fovCur) > 0.02) {
+    camera.fov = fovCur;
+    camera.updateProjectionMatrix();
+  }
+  /* sombra seguidora: frustum estrecho en combate + texel snapping */
+  var sun = B.sun;
+  if (sun && sun.shadow && SHADOW_BASE[tier] && !state.inDungeon) {
+    var base = SHADOW_BASE[tier];
+    var wantHalf = inCombat ? Math.max(17, base * 0.62) : base;
+    var cam = sun.shadow.camera;
+    var half = damp(cam.right, wantHalf, 7, dt);
+    if (Math.abs(half - cam.right) > 0.6) {
+      cam.left = -half; cam.right = half; cam.top = half; cam.bottom = -half;
+      cam.updateProjectionMatrix();
+      renderer.shadowMap.needsUpdate = true;
+    }
+    var mapSize = sun.shadow.mapSize.x || 512;
+    var texel = (2 * cam.right) / mapSize;
+    if (texel > 0) {
+      var dx = sun.position.x - sun.target.position.x;
+      var dz = sun.position.z - sun.target.position.z;
+      sun.target.position.x = Math.round(player.pos.x / texel) * texel;
+      sun.target.position.z = Math.round(player.pos.z / texel) * texel;
+      sun.position.x = sun.target.position.x + dx;
+      sun.position.z = sun.target.position.z + dz;
+    }
+  }
+}
+
+/* ---------- tick principal ---------- */
+var sweepFlags = {}, uiTimer = 0;
+function tick(dt) {
+  if (!(dt > 0)) dt = 0.016;
+  dt = Math.min(dt, 0.05);
+  var t = state.time || 0;
+  var tier = tierNow();
+  var zone = state.inDungeon ? 'templo' : (state.zone || 'valle');
+  var Z = ZONE_GRADE[zone] || ZONE_GRADE.valle;
+  var dusk = state.dusk || 0;
+
+  /* observación de combate (impactos/muertes/daño/variedad) */
+  if (!state.playing || prevHp == null) {
+    prevHp = player.hp;
+    (B.enemies || []).forEach(function (e) {
+      enemyPrev.set(e, { hp: e.hp, dead: e.dead });
+    });
+  } else {
+    var enemies = B.enemies || [];
+    for (var i = 0; i < enemies.length; i++) {
+      var e = enemies[i], p = enemyPrev.get(e);
+      if (!p) { enemyPrev.set(e, { hp: e.hp, dead: e.dead }); continue; }
+      if (e.hp < p.hp - 0.5 && !p.dead) onImpact(e, p.hp - e.hp, e.dead || e.hp <= 0);
+      else if (e.dead && !p.dead && e.hp <= 0) onImpact(e, 40, true);
+      p.hp = e.hp; p.dead = e.dead;
+    }
+    if (player.hp < prevHp - 0.5) { /* recibir daño baja el estilo (DMC) */
+      hurtPenalty = Math.min(46, hurtPenalty + 15);
+      meter = clamp(meter - 9, 0, 100);
+      pulseFlash([1.0, 0.36, 0.44], 0.20);
+      impactLight(player.pos.x, player.pos.y + 1.4, player.pos.z, 0xfb7185, 16);
+    }
+    prevHp = player.hp;
+    if (player.routeName && player.routeName !== prevRoute) {
+      routesSeen[player.routeName] = t;
+      prevRoute = player.routeName;
+      lastCombatT = t;
+    }
+  }
+  hurtPenalty = Math.max(0, hurtPenalty - dt * 3.2);
+
+  /* puntuación de estilo: base del juego + combo + variedad - daño */
+  var variety = 0;
+  for (var r in routesSeen) if (t - routesSeen[r] < 7) variety++;
+  curScore = Math.max(0, (player.stylePts || 0) +
+    (player.comboCount || 0) * 1.1 + variety * 7 - hurtPenalty);
+  var rank = rankFor(curScore);
+  if (rank[1] !== curRank) {
+    var up = rank[0] > rankFor(curScore - 1)[0] || curRank === '';
+    curRank = rank[1];
+    if (curRank && state.playing) {
+      stats.rankUps++;
+      if (curRank.length > stats.bestRank.length ||
+          (curRank.length === stats.bestRank.length && curRank > stats.bestRank))
+        stats.bestRank = curRank;
+      rankEl.textContent = curRank;
+      rankNameEl.textContent = rank[2];
+      rankEl.style.color = rank[3];
+      styleEl.classList.remove('pop'); void styleEl.offsetWidth;
+      styleEl.classList.add('pop');
+      meter = clamp(meter + 7, 0, 100);
+      pulseRadial(curRank === 'SSS' ? 0.5 : 0.18);
+      impactLight(player.pos.x, player.pos.y + 1.9, player.pos.z, 0xff8fb8, 22);
+    }
+  }
+  var showStyle = state.playing && (curRank || triggerT > 0 ||
+    (meter > 30 && t - lastCombatT < 5));
+  uiTimer -= dt;
+  if (uiTimer <= 0) {
+    uiTimer = 0.12;
+    styleEl.style.opacity = showStyle ? '1' : '0';
+    styleEl.classList.toggle('full', meter >= 100 && triggerT <= 0);
+    meterEl.style.width = (triggerT > 0 ? triggerT / 8 * 100 : meter) + '%';
+    meterLabelEl.textContent = triggerT > 0 ? '¡SAKURA TRIGGER!' :
+      meter >= 100 ? '¡PULSA T / TOCA!' : 'SAKURA TRIGGER';
+  }
+
+  /* trigger: duración, aura, luz propia, partículas */
+  if (triggerT > 0) {
+    triggerT -= dt;
+    meter = clamp(triggerT / 8 * 100, 0, 100);
+    if (triggerT <= 0) { triggerT = 0; meter = 0; }
+  } else if (t - lastCombatT > 6) {
+    meter = clamp(meter - dt * 1.1, 0, 100);
+  }
+  var trigAmt = triggerT > 0 ? clamp(Math.min(triggerT, 8 - triggerT + 0.4), 0, 1) : 0;
+  aura.visible = trigAmt > 0.01;
+  if (aura.visible) {
+    aura.position.set(player.pos.x, player.pos.y + 1.85, player.pos.z);
+    aura.rotation.y = t * 2.6;
+    auraMat.uniforms.uTime.value = t;
+    var camD = Math.hypot(camera.position.x - player.pos.x,
+      camera.position.z - player.pos.z);
+    auraMat.uniforms.uAmt.value = trigAmt * clamp((camD - 2.4) / 2.6, 0.12, 1);
+    var l2 = impactLights[1];
+    l2.position.set(player.pos.x, player.pos.y + 2.0, player.pos.z);
+    l2.color.set(0xff8fb8);
+    l2.intensity = 14 * trigAmt;
+    tPoints.visible = true;
+    for (var pi2 = 0; pi2 < TMAX; pi2++) {
+      var ph = (tSeed[pi2] + t * 0.42) % 1;
+      var ang = tSeed[pi2] * 40 + t * 3.4 + ph * 5.2;
+      var rr = 0.85 * (1 - ph * 0.45);
+      tPos[pi2 * 3] = player.pos.x + Math.cos(ang) * rr;
+      tPos[pi2 * 3 + 1] = player.pos.y + 0.15 + ph * 3.6;
+      tPos[pi2 * 3 + 2] = player.pos.z + Math.sin(ang) * rr;
+    }
+    tGeo.attributes.position.needsUpdate = true;
+  } else tPoints.visible = false;
+  if (boomT < 0.7) {
+    boomT += dt;
+    var bk = clamp(boomT / 0.7, 0, 1);
+    var br = 0.6 + bk * 7.5;
+    boom.scale.set(br, br, 1);
+    boomMat.opacity = 0.75 * (1 - bk);
+    if (bk >= 1) boom.visible = false;
+  }
+  /* luces de impacto: decaimiento rápido */
+  for (var li2 = 0; li2 < 2; li2++) {
+    if (li2 === 1 && triggerT > 0) continue;
+    impactLights[li2].intensity *= Math.exp(-16 * dt);
+    if (impactLights[li2].intensity < 0.05) impactLights[li2].intensity = 0;
+  }
+  if (finishT > 0) finishT -= dt;
+
+  /* slash trails: núcleo HDR para bloom selectivo */
+  if (B.anim && B.anim.smears) {
+    var boost = 1.9 + trigAmt * 1.1;
+    B.anim.smears.forEach(function (sm) {
+      if (!sm.active || !sm.geo) return;
+      var col = sm.geo.attributes.color.array;
+      for (var vi = 1; vi < col.length / 3; vi += 2) {
+        col[vi * 3] *= boost; col[vi * 3 + 1] *= boost; col[vi * 3 + 2] *= boost;
+      }
+      sm.geo.attributes.color.needsUpdate = true;
+    });
+  }
+
+  /* grading por zona/hora/trigger/finish -> uniforms del pase final */
+  var k = 1 - Math.exp(-2.2 * dt);
+  grade.sat = lerp(grade.sat, Z.sat - dusk * 0.05 + trigAmt * 0.20, k);
+  grade.con = lerp(grade.con, Z.con + trigAmt * 0.07 + (finishT > 0 ? 0.08 : 0), k);
+  grade.vig = lerp(grade.vig, Z.vig + dusk * 0.05 + (finishT > 0 ? 0.22 : 0), k);
+  grade.env = lerp(grade.env, Z.env * (1 - dusk * 0.35) + trigAmt * 0.15, k);
+  for (var ci = 0; ci < 3; ci++) {
+    grade.lift[ci] = lerp(grade.lift[ci], Z.lift[ci], k);
+    grade.gain[ci] = lerp(grade.gain[ci], Z.gain[ci], k);
+    grade.shadow[ci] = lerp(grade.shadow[ci], Z.shadow[ci], k);
+    grade.high[ci] = lerp(grade.high[ci], Z.high[ci], k);
+  }
+  radialPulse *= Math.exp(-6.5 * dt);
+  flashAmt *= Math.exp(-9 * dt);
+  U.uTime.value = t;
+  U.uSat.value = grade.sat;
+  U.uContrast.value = grade.con;
+  U.uVig.value = grade.vig;
+  U.uLift.value.set(grade.lift[0] + trigAmt * 0.020, grade.lift[1],
+    grade.lift[2] + trigAmt * 0.012);
+  U.uGain.value.set(grade.gain[0], grade.gain[1], grade.gain[2]);
+  U.uShadowTint.value.set(grade.shadow[0], grade.shadow[1], grade.shadow[2]);
+  U.uHighTint.value.set(grade.high[0], grade.high[1], grade.high[2]);
+  U.uRadial.value = reduced ? 0 : clamp(radialPulse + (finishT > 0 ? 0.34 : 0) +
+    (player.dashT > 0 ? 0.16 : 0), 0, 0.85);
+  U.uLetterbox.value = damp(U.uLetterbox.value, finishT > 0 ? 0.105 : 0, 9, dt);
+  U.uTrigger.value = trigAmt;
+  U.uFlash.value = flashAmt;
+  /* AA/CA/grano por tier: móvil gana FXAA; M0 sin CA/grano */
+  var isMobileTier = tier.charAt(0) === 'M';
+  U.uFxaa.value = tier === 'D2' ? 0.30 : isMobileTier ? 1.0 : 0.55;
+  U.uCA.value = reduced || tier === 'M0' ? 0 :
+    tier === 'M1' ? 0.55 : 0.95;
+  U.uGrain.value = reduced || tier === 'M0' ? 0 :
+    tier === 'M1' ? 0.010 : 0.017;
+  /* IBL + reequilibrio: hemi/fill bajan para no lavar con el env */
+  if (iblOk && 'environmentIntensity' in scene)
+    scene.environmentIntensity = grade.env;
+  if (B.hemi) B.hemi.intensity *= 0.80;
+  if (B.fill) B.fill.intensity *= 0.82;
+  renderer.toneMappingExposure *= 0.995;
+
+  /* niebla baja + haces */
+  var mistOn = tier !== 'M0' && state.playing && !state.inDungeon;
+  mists.forEach(function (m, mi) {
+    m.visible = mistOn && !(state.inDungeon && mi === 1);
+    if (!mistOn) return;
+    var sx = Math.round(player.pos.x / 4) * 4;
+    var sz = Math.round(player.pos.z / 4) * 4;
+    m.position.x = sx; m.position.z = sz;
+    m.position.y = (state.inDungeon ? 0.4 : B.groundH(sx, sz)) +
+      (mi === 0 ? 0.55 : 1.5);
+    m.material.uniforms.uColor.value.set(Z.mist);
+    m.material.uniforms.uOpacity.value = Z.mistA * (mi === 0 ? 1 : 0.55) *
+      (state.inDungeon ? 0.5 : 1) *
+      (tier === 'M1' ? 0.7 : 1);
+    m.material.uniforms.uTime.value = t;
+  });
+  var shaftsOn = (tier === 'M2' || tier === 'D2') && !state.inDungeon;
+  shafts.forEach(function (s) {
+    s.visible = shaftsOn &&
+      Math.hypot(s.position.x - player.pos.x, s.position.z - player.pos.z) < 58;
+  });
+  shaftMat.opacity = 0.030 + dusk * 0.045;
+
+  /* barridos al completar fases (materiales GLB que llegan tarde) */
+  if (CA.phase === 'completo' && !sweepFlags.completo) {
+    sweepFlags.completo = true; sweepMaterials();
+  }
+  if (CA.world && CA.world.templeLoaded && !sweepFlags.templo) {
+    sweepFlags.templo = true; sweepMaterials();
+  }
+  /* normalScale por tier (sin recompilar: es uniform) */
+  var normals = window.__astraDMC_NORMALS || [];
+  var ns = tier === 'M0' ? 0.25 : tier === 'M1' ? 0.45 : 0.75;
+  for (var ni = 0; ni < normals.length; ni++) {
+    var nm = normals[ni];
+    var nsM = ns * ((nm.userData && nm.userData.dmcNormalFactor) || 1);
+    if (nm.normalScale && Math.abs(nm.normalScale.x - nsM) > 0.01)
+      nm.normalScale.set(nsM, nsM);
+  }
+  cameraAndShadow(dt);
+}
+B.onFrame.push(tick);
+
+window.__astraDMC = {
+  version: stats.version,
+  stats: function () {
+    return { impacts: stats.impacts, kills: stats.kills, rankUps: stats.rankUps,
+      triggers: stats.triggers, finishes: stats.finishes, bestRank: stats.bestRank,
+      rank: curRank, score: Math.round(curScore), meter: Math.round(meter),
+      triggerT: Math.round(triggerT * 10) / 10, finishT: Math.round(finishT * 10) / 10,
+      ibl: iblOk, envI: scene.environmentIntensity,
+      post: !!(CA.stats && CA.stats.postOn), bloom: !!CA.bloomOn,
+      tier: tierNow() };
+  },
+  setPost: function (mode, opts) { if (CA.setPost) CA.setPost(mode, opts); },
+  activateTrigger: activateTrigger,
+  /* ganchos de QA (forzado documentado en capturas) */
+  debugStyle: function (pts) {
+    player.stylePts = pts; player.comboCount = Math.max(player.comboCount, 18);
+    routesSeen = { a: state.time, b: state.time, c: state.time, d: state.time };
+    hurtPenalty = 0; meter = 100;
+  },
+  debugTrigger: function () { meter = 100; return activateTrigger(); },
+  debugFinish: function () { startFinish(null); }
+};
+})();
+

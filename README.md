@@ -14,7 +14,13 @@ CC0 de los modelos en `LICENSES.md`. La ronda 4 añade en el mismo
 `assets-ca.js` una capa VFX pooled (impactos, estelas de fuego/meteoro,
 columna de curación, motas ambientales por zona, viñeta direccional de
 daño) y el pulido de HUD/título/carga, todo procedural y sin tocar
-gameplay ni guardado (`?vfx=0` la desactiva); `tools/optimizar-vrm.py` regenera el
+gameplay ni guardado (`?vfx=0` la desactiva). El nivel DMC añade pase
+final fusionado (grading por zona, FXAA en móvil, aberración cromática,
+viñeta, grano y radial blur de impacto), IBL PMREM, contraste PBR por
+rol con sets CC0 de ambientCG en el templo y tejados, luz en cada
+impacto, rango de estilo D–SSS, Sakura Trigger (tecla **T** o tocar el
+medidor cuando está lleno) y finish cinematográfico en jefes/duelo
+(`?dmc=0`, `?post=0/1`, `?bloom=0/1` como toggles); `tools/optimizar-vrm.py` regenera el
 VRM optimizado desde el original (luego se codifica a
 `assets/zeta.vrm.b64.part1 + zeta.vrm.b64.part2`). Se sirve como sitio estático.
 

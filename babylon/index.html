@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🌸</text></svg>">
+<title>Astra: Crónicas de Sakura — Babylon Fase 2</title>
+<style>
+ html,body{margin:0;height:100%;overflow:hidden;background:#0b1220;font-family:system-ui,sans-serif;color:#fff;-webkit-user-select:none;user-select:none}
+ #c{width:100%;height:100%;display:block;touch-action:none}
+ .panel{background:rgba(8,12,24,.55);backdrop-filter:blur(6px);border:1px solid rgba(255,255,255,.18);border-radius:12px}
+ #hud{position:fixed;top:calc(8px + env(safe-area-inset-top));left:10px;padding:8px 10px;pointer-events:none;max-width:min(72vw,300px);z-index:5}
+ #hud h1{font-size:14px;margin:0;letter-spacing:.05em}
+ .bar{height:10px;background:rgba(255,255,255,.18);border-radius:5px;overflow:hidden;margin:4px 0 2px}
+ .bar i{display:block;height:100%;transition:width .15s}
+ #hpFill{background:linear-gradient(90deg,#ff5f8f,#ffb7d5)} #mpFill{background:linear-gradient(90deg,#38bdf8,#a5f3fc)}
+ #trFill{background:linear-gradient(90deg,#f59e0b,#fde68a)}
+ #hudInfo{font-size:11.5px;opacity:.95;font-variant-numeric:tabular-nums}
+ #stats{font-size:9.5px;color:#ffd7ea;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ #rank{position:fixed;top:70px;right:14px;text-align:center;pointer-events:none;z-index:5;text-shadow:0 2px 10px #000}
+ #rankLetter{font-size:52px;font-weight:900;font-style:italic;line-height:1;color:#fde68a}
+ #rankName{font-size:11px;letter-spacing:.18em} #combo{font-size:20px;font-weight:800;color:#ffb7d5}
+ #target{position:fixed;top:calc(10px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);padding:5px 12px;text-align:center;pointer-events:none;z-index:5;display:none;min-width:170px}
+ #targetName{font-size:12px;letter-spacing:.12em} #tgtBar{height:7px;background:rgba(255,255,255,.2);border-radius:4px;overflow:hidden;margin-top:3px}
+ #tgtFill{display:block;height:100%;background:#f87171}
+ #toast{position:fixed;bottom:118px;left:50%;transform:translateX(-50%);padding:7px 14px;font-size:13px;pointer-events:none;z-index:6;display:none;text-align:center;max-width:88vw}
+ #dlg{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(16px + env(safe-area-inset-bottom));width:min(620px,92vw);padding:12px 16px;z-index:12;display:none}
+ #dlgName{color:#ffb7d5;font-weight:800;letter-spacing:.1em;font-size:13px} #dlgText{font-size:15px;margin:4px 0;line-height:1.45}
+ #dlgHint{font-size:11px;opacity:.75}
+ #overlay{position:fixed;inset:0;background:radial-gradient(circle at 50% 35%,#312e5e,#0b1220 70%);z-index:20;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:20px;text-align:center}
+ #overlay h1{margin:0;font-size:clamp(24px,6vw,44px);letter-spacing:.06em} #overlay p{margin:0;opacity:.85;font-size:14px;max-width:560px;line-height:1.5}
+ #loadWrap{width:min(420px,84vw);height:12px;background:rgba(255,255,255,.15);border-radius:6px;overflow:hidden}
+ #loadFill{display:block;height:100%;width:0;background:linear-gradient(90deg,#ff5f8f,#fde68a);transition:width .2s}
+ #loadStage{font-size:12.5px;color:#ffd7ea;font-variant-numeric:tabular-nums}
+ #errBox{position:fixed;left:10px;bottom:10px;max-width:70vw;color:#fecaca;font-size:11px;z-index:30;display:none;padding:8px}
+ #help{position:fixed;right:10px;bottom:10px;padding:8px 11px;font-size:11px;line-height:1.55;pointer-events:none;z-index:5}
+ #minimap{position:fixed;top:calc(8px + env(safe-area-inset-top));right:10px;width:92px;height:92px;border-radius:50%;z-index:4;opacity:.9}
+ #rank{top:108px;right:64px}
+ .dmg{position:fixed;font-weight:900;color:#fff;text-shadow:0 1px 4px #000;pointer-events:none;z-index:7;transform:translate(-50%,-50%)}
+ /* táctil */
+ #touch{display:none}
+ @media(pointer:coarse){#touch{display:block}#help{display:none}#minimap{width:72px;height:72px}}
+ #joy{position:fixed;left:18px;bottom:calc(24px + env(safe-area-inset-bottom));width:112px;height:112px;border-radius:50%;background:rgba(255,255,255,.10);border:1px solid rgba(255,255,255,.35);touch-action:none;z-index:9}
+ #joy i{position:absolute;left:50%;top:50%;width:46px;height:46px;border-radius:50%;background:rgba(255,255,255,.35);transform:translate(-50%,-50%)}
+ .tbtn{position:fixed;border-radius:50%;border:1px solid rgba(255,255,255,.45);color:#fff;touch-action:none;z-index:9;font-weight:800;background:rgba(20,24,48,.5)}
+ #btnAtk{right:20px;bottom:calc(30px + env(safe-area-inset-bottom));width:82px;height:82px;font-size:30px;background:rgba(255,90,160,.45)}
+ #btnJump{right:112px;bottom:calc(24px + env(safe-area-inset-bottom));width:58px;height:58px;font-size:20px}
+ #btnDash{right:104px;bottom:calc(92px + env(safe-area-inset-bottom));width:58px;height:58px;font-size:20px}
+ #btnStyle{left:14px;bottom:calc(148px + env(safe-area-inset-bottom));width:auto;height:44px;border-radius:22px;padding:0 14px;font-size:12px}
+ #btnWeapon{left:150px;bottom:calc(148px + env(safe-area-inset-bottom));width:48px;height:44px;border-radius:22px;font-size:18px}
+ #btnLock{right:22px;bottom:calc(126px + env(safe-area-inset-bottom));width:52px;height:52px;font-size:18px}
+ #btnTrig{right:84px;bottom:calc(158px + env(safe-area-inset-bottom));width:52px;height:52px;font-size:18px;background:rgba(245,158,11,.45)}
+ #btnTalk{left:50%;transform:translateX(-50%);bottom:calc(198px + env(safe-area-inset-bottom));width:auto;height:44px;border-radius:22px;padding:0 16px;font-size:13px;display:none}
+@media(max-width:700px){#target{top:168px}}
+ /* Fase 2: sistemas */
+ #questChip{position:fixed;top:calc(126px + env(safe-area-inset-top));left:10px;
+  padding:6px 10px;font-size:11.5px;z-index:5;max-width:min(64vw,270px);
+  cursor:pointer;line-height:1.35}
+ #questChip span{opacity:.85;font-size:10.5px}
+ @media(pointer:coarse){#questChip{top:calc(124px + env(safe-area-inset-top));
+  max-width:56vw;font-size:10.5px}#questChip span{display:none}}
+ #prompt{position:fixed;left:50%;transform:translateX(-50%);
+  bottom:calc(150px + env(safe-area-inset-bottom));padding:7px 16px;
+  font-size:13px;font-weight:700;z-index:6;display:none;pointer-events:none;
+  background:rgba(90,20,60,.72);border:1px solid #f9a8d4;border-radius:20px}
+ #sysBtns{position:fixed;right:10px;top:calc(112px + env(safe-area-inset-top));
+  display:flex;flex-direction:column;gap:6px;z-index:16}
+ #sysBtns button{width:42px;height:42px;border-radius:12px;font-size:19px;
+  border:1px solid rgba(255,255,255,.35);background:rgba(8,12,24,.55);color:#fff}
+ @media(pointer:coarse){#rank{top:352px;right:16px}#sysBtns{top:calc(96px + env(safe-area-inset-top))}
+  #sysBtns button{width:38px;height:38px;font-size:17px}}
+ #panel{position:fixed;inset:0;z-index:15;display:none;align-items:center;
+  justify-content:center;background:rgba(4,6,16,.55);padding-right:56px;box-sizing:border-box}
+ #panelCard{width:min(640px,94vw);max-height:86vh;display:flex;flex-direction:column;
+  background:rgba(10,14,30,.94);border:1px solid rgba(249,168,212,.45);
+  border-radius:16px;overflow:hidden}
+ #panelHead{display:flex;align-items:center;justify-content:space-between;
+  padding:12px 16px;border-bottom:1px solid rgba(255,255,255,.15)}
+ #panelTitle{font-size:16px;font-weight:800;letter-spacing:.03em}
+ #panelClose{width:36px;height:36px;border-radius:10px;font-size:16px;
+  border:1px solid rgba(255,255,255,.35);background:transparent;color:#fff}
+ #panelBody{padding:10px 16px 16px;overflow-y:auto;font-size:13.5px;line-height:1.45}
+ #panelBody .sec{margin:12px 0 5px;font-weight:800;color:#fbcfe8;font-size:12.5px;
+  letter-spacing:.06em;text-transform:uppercase}
+ #panelBody .row{padding:6px 8px;border-radius:8px;background:rgba(255,255,255,.05);
+  margin:4px 0;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+ #panelBody .row.owned{background:rgba(244,114,182,.18)}
+ #panelBody .row small{opacity:.82}
+ #panelBody .rowBtns{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap}
+ #panelBody button{padding:7px 12px;border-radius:9px;font-size:12.5px;font-weight:700;
+  border:1px solid rgba(249,168,212,.6);background:rgba(190,24,93,.45);color:#fff}
+ #panelBody button:disabled{opacity:.4}
+ #panelBody input[type=range]{flex:1;min-width:120px}
+ #dlgChoices{display:flex;flex-direction:column;gap:7px;margin-top:9px}
+ #dlgChoices .choice{padding:10px 14px;border-radius:11px;text-align:left;
+  font-size:14px;font-weight:700;border:1px solid rgba(249,168,212,.65);
+  background:rgba(190,24,93,.42);color:#fff}
+ #fishBar{position:relative;height:30px;border-radius:15px;margin:14px 0;
+  background:linear-gradient(90deg,#1e3a5f,#2563eb,#1e3a5f);overflow:hidden}
+ #fishZone{position:absolute;left:34%;width:32%;top:0;bottom:0;
+  background:rgba(74,222,128,.55)}
+ #fishGold{position:absolute;left:45.5%;width:9%;top:0;bottom:0;
+  background:rgba(251,191,36,.9)}
+ #fishMark{position:absolute;top:0;bottom:0;width:5px;margin-left:-2px;
+  background:#fff;box-shadow:0 0 8px #fff}
+ #banner{position:fixed;left:0;right:0;bottom:16vh;z-index:14;text-align:center;
+  pointer-events:none;opacity:0;transform:translateY(14px) skewX(-6deg);
+  transition:opacity .35s,transform .35s}
+ #banner.show{opacity:1;transform:translateY(0) skewX(-6deg)}
+ #bannerTitle{font-size:clamp(26px,6.5vw,52px);font-weight:900;font-style:italic;
+  letter-spacing:.04em;color:#fde68a;text-shadow:0 3px 18px #000,0 0 34px rgba(244,114,182,.8)}
+ #bannerSub{font-size:clamp(12px,2.6vw,17px);font-weight:700;letter-spacing:.14em;
+  color:#fff;text-shadow:0 2px 10px #000}
+ .barTop,.barBottom{position:fixed;left:0;right:0;height:0;background:#000;
+  z-index:13;transition:height .45s;pointer-events:none}
+ .barTop{top:0}.barBottom{bottom:0}
+ body.cine .barTop,body.cine .barBottom{height:9vh}
+ #btnPotion{left:14px;bottom:calc(202px + env(safe-area-inset-bottom));
+  width:auto;height:44px;border-radius:22px;padding:0 14px;font-size:13px}
+</style></head><body>
+<canvas id="c"></canvas>
+<div id="hud" class="panel"><h1>🌸 ASTRA · Babylon</h1>
+ <div class="bar"><i id="hpFill"></i></div><div class="bar" style="height:6px"><i id="mpFill"></i></div>
+ <div class="bar" style="height:6px"><i id="trFill"></i></div>
+ <div id="hudInfo">…</div><div id="stats">cargando…</div></div>
+<canvas id="minimap" width="184" height="184"></canvas>
+<div id="rank"><div id="rankLetter"></div><div id="rankName"></div><div id="combo"></div></div>
+<div id="target" class="panel"><div id="targetName"></div><div id="tgtBar"><i id="tgtFill"></i></div></div>
+<div id="toast" class="panel"></div>
+<div id="questChip" class="panel"></div>
+<div id="prompt"></div>
+<div id="sysBtns">
+ <button data-panel="inventario" aria-label="Mochila">🎒</button>
+ <button data-panel="habilidades" aria-label="Habilidades">🌸</button>
+ <button data-panel="misiones" aria-label="Misiones">📜</button>
+ <button data-panel="pausa" aria-label="Pausa y ajustes">⏸</button>
+ <button id="btnMute" aria-label="Silencio">🔊</button>
+</div>
+<div id="panel"><div id="panelCard">
+ <div id="panelHead"><div id="panelTitle"></div>
+ <button id="panelClose" aria-label="Cerrar">✕</button></div>
+ <div id="panelBody"></div></div></div>
+<div class="barTop"></div><div class="barBottom"></div>
+<div id="banner"><div id="bannerTitle"></div><div id="bannerSub"></div></div>
+<div id="dlg" class="panel"><div id="dlgName"></div><div id="dlgText"></div><div id="dlgChoices"></div><div id="dlgHint">F / tocar para seguir · Esc cerrar</div></div>
+<div id="help" class="panel">WASD correr · Shift esquiva/dash · Espacio salto<br>
+ J atacar (ritmo) · R arma · 1–4 estilos · Tab fijar · T Trigger<br>
+ F hablar/interactuar · I mochila · B habilidades · M misiones<br>
+ X poción · Esc/P pausa · arrastrar cámara · rueda zoom</div>
+<div id="touch">
+ <div id="joy"><i></i></div>
+ <button class="tbtn" id="btnAtk" aria-label="Atacar">⚔</button>
+ <button class="tbtn" id="btnJump" aria-label="Saltar">⬆</button>
+ <button class="tbtn" id="btnDash" aria-label="Esquivar">💨</button>
+ <button class="tbtn" id="btnStyle">Espadachín</button>
+ <button class="tbtn" id="btnWeapon" aria-label="Arma">🗡</button>
+ <button class="tbtn" id="btnLock" aria-label="Fijar">◎</button>
+ <button class="tbtn" id="btnTrig" aria-label="Sakura Trigger">🌸</button>
+ <button class="tbtn" id="btnTalk">Hablar</button>
+ <button class="tbtn" id="btnPotion">🧪 Poción</button>
+</div>
+<div id="overlay"><h1>🌸 ASTRA</h1><p>Crónicas de Sakura — Fase 2 en Babylon.js<br>Valle, aldea, Lago de la Luna y Templo Subterráneo. Misiones, jefes con fases, duelo con Kaede y combate DMC.</p>
+ <div id="loadWrap"><i id="loadFill"></i></div><div id="loadStage">arrancando motor…</div></div>
+<div id="errBox" class="panel"></div>
+<!-- Babylon.js 9.40.0 (Apache-2.0) vendorizado local, sin CDN. Ver migracion.md -->
+<script>
+/* Babylon 9.40.0 Apache-2.0 local sin CDN. El UMD plano pesa 8,7 MB (>4 MiB
+   por envío): se sirve gzip+base64 (2,65 MB) y se descomprime en el navegador;
+   fallback al .js plano si no hay DecompressionStream. */
+(function(){
+  function load(src){ return new Promise(function(res,rej){
+    var s=document.createElement("script"); s.src=src;
+    s.onload=res; s.onerror=rej; document.head.appendChild(s); }); }
+  async function boot(){
+    var ok=false;
+    try{
+      if(window.DecompressionStream){
+        var r=await fetch("lib/babylon.js.gz.b64");
+        if(r.ok){
+          var b64=(await r.text()).replace(/\s/g,"");
+          var bin=atob(b64), bytes=new Uint8Array(bin.length);
+          for(var i=0;i<bin.length;i++) bytes[i]=bin.charCodeAt(i);
+          var stream=new Blob([bytes]).stream()
+            .pipeThrough(new DecompressionStream("gzip"));
+          var code=await new Response(stream).text();
+          (0,eval)(code); ok=!!window.BABYLON;
+        }
+      }
+    }catch(e){ ok=false; }
+    if(!ok) await load("lib/babylon.js");
+    await load("lib/babylonjs.loaders.min.js");
+    var mods=["js/save.js","js/systems.js","js/input.js","js/world.js","js/actors.js","js/combat.js","js/ambience.js","js/bosses.js","js/main.js"];
+    for(var j=0;j<mods.length;j++) await load(mods[j]);
+  }
+  boot().catch(function(e){
+    document.getElementById("loadStage").textContent="Error cargando Babylon: "+e.message;
+  });
+})();
+</script>
+</body></html>

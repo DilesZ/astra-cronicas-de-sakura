@@ -17,16 +17,40 @@ ASTRA.buildDungeon = function(G){
   var grp=new B.TransformNode("dungeon",scene);
   G.dungeonGroup=grp;
   G.boxes=G.boxes||[];
-  var stone=bmat(G,"#4a4f5e"), stoneDark=bmat(G,"#333845"),
-      stoneLight=bmat(G,"#626a7d"), gold=bmat(G,"#d9a441","#6b4a00"),
-      wood=bmat(G,"#5b3413");
+  var stone=ASTRA.gfxPBR(G,"dungeonStone","pbr-roca",3,1.6,"#8d94a6",.95),
+      stoneDark=ASTRA.gfxPBR(G,"dungeonStoneDark","pbr-roca",3,1.6,"#5c6274",.97),
+      stoneLight=ASTRA.gfxPBR(G,"dungeonStoneLight","pbr-roca",2.4,1.4,"#aab2c4",.92),
+      gold=bmat(G,"#d9a441","#6b4a00"),
+      wood=ASTRA.gfxPBR(G,"dungeonWood","pbr-tablones",2,1,"#a87c52",.9);
+  gold.emissiveColor=new BABYLON.Color3(.18,.11,.02);
+  gold.disableLighting=false;
+  gold.specularColor=new BABYLON.Color3(.08,.06,.02);
+  gold.diffuseColor=BABYLON.Color3.FromHexString("#9a742f");
   /* suelo de piedra */
   var floor=B.MeshBuilder.CreateGround("dungeonFloor",{width:30,height:52},scene);
-  floor.position.set(D.x,.02,-109); floor.material=stoneDark;
+  floor.position.set(D.x,.02,-109);
+  floor.material=ASTRA.gfxPBR(G,"dungeonFloorM","pbr-adoquin",9,15,"#7e8698",.9);
   floor.receiveShadows=true; floor.parent=grp;
   var carpet=B.MeshBuilder.CreateGround("dungeonCarpet",{width:4.4,height:44},scene);
   carpet.position.set(D.x,.045,-109);
-  carpet.material=bmat(G,"#7a2436"); carpet.parent=grp;
+  carpet.material=(function(){
+    var t=new B.DynamicTexture("carpet",{width:128,height:256},scene,false);
+    var g=t.getContext();
+    g.fillStyle="#5c1a28"; g.fillRect(0,0,128,256);
+    g.strokeStyle="#c9a24d"; g.lineWidth=5; g.strokeRect(9,9,110,238);
+    g.lineWidth=2; g.strokeRect(20,20,88,216);
+    g.fillStyle="rgba(201,162,77,.85)";
+    for(var i=0;i<6;i++){
+      g.save(); g.translate(64,34+i*38); g.rotate(Math.PI/4);
+      g.fillRect(-11,-11,22,22); g.restore();
+    }
+    t.update(); t.wrapV=B.Texture.WRAP_ADDRESSMODE; t.vScale=9;
+    var m=new B.PBRMaterial("carpetM",scene);
+    m.albedoTexture=t; m.roughness=.96; m.metallic=0;
+    m.environmentIntensity=.45;
+    return m;
+  })();
+  carpet.parent=grp; carpet.receiveShadows=true;
   function wall(x,z,w,d,h,material){
     var m=B.MeshBuilder.CreateBox("dwall",{width:w,height:h||6,depth:d},scene);
     m.position.set(x,(h||6)/2,z); m.material=material||stone;
@@ -66,6 +90,7 @@ ASTRA.buildDungeon = function(G){
       diameterBottom:.34,height:.75,tessellation:8},scene);
     flame.position.set(D.x+p[0]+(p[0]<0?.25:-.25),3.25,p[1]);
     flame.material=bmat(G,"#ff9a3c","#ff6a00",.92);
+    flame.material.emissiveColor=new B.Color3(1.7,.72,.18);
     flame.parent=grp; flame.isPickable=false;
     G.dungeonTorches.push(flame);
   });
@@ -83,10 +108,12 @@ ASTRA.buildDungeon = function(G){
       diameterBottom:.85,height:1.5,tessellation:10},scene);
     flame.position.set(x,2.2,z);
     flame.material=bmat(G,"#ffb03c","#ff7a00",.94);
+    flame.material.emissiveColor=new B.Color3(1.8,.85,.22);
     flame.parent=grp; flame.isPickable=false;
     var core=B.MeshBuilder.CreateSphere("brazierCore",{diameter:.55,segments:10},scene);
     core.position.set(x,1.75,z);
-    core.material=bmat(G,"#fde68a","#fbbf24"); core.parent=grp;
+    core.material=bmat(G,"#fde68a","#fbbf24");
+    core.material.emissiveColor=new B.Color3(1.9,1.25,.45); core.parent=grp;
     core.isPickable=false;
     G.braziers.push({flame:flame,core:core,x:x,z:z});
     G.colliders.push({x:x,z:z,r:.85,dungeon:true});
@@ -157,8 +184,35 @@ ASTRA.buildDungeon = function(G){
   [[D.x,-94],[D.x,-104],[D.x,-116],[D.x,-126]].slice(0,nLights+1).forEach(
   function(p){
     var pl=new B.PointLight("dungeonLight",new B.Vector3(p[0],4.2,p[1]),scene);
-    pl.diffuse=new B.Color3(1,.68,.38); pl.intensity=30; pl.range=20;
+    pl.diffuse=new B.Color3(1,.68,.38); pl.intensity=34; pl.range=21;
     pl.parent=grp;
+    (G.pointLights=G.pointLights||[]).push(pl);
+  });
+  /* haces de luz falsos desde el techo + cristales emisivos */
+  var rayMat=new B.StandardMaterial("godRayM",scene);
+  rayMat.emissiveColor=new B.Color3(.55,.68,.95);
+  rayMat.disableLighting=true; rayMat.alpha=.10;
+  rayMat.transparencyMode=B.Material.MATERIAL_ALPHABLEND;
+  rayMat.alphaMode=B.Engine.ALPHA_ADD;
+  rayMat.backFaceCulling=false;
+  [[D.x-6,-97],[D.x+5,-113],[D.x,-124]].forEach(function(p){
+    var ray=B.MeshBuilder.CreateCylinder("godRay",
+      {diameterTop:1.1,diameterBottom:3.4,height:7,tessellation:14},scene);
+    ray.position.set(p[0],3.4,p[1]); ray.rotation.z=.16;
+    ray.material=rayMat; ray.isPickable=false; ray.parent=grp;
+  });
+  var crysMat=new B.PBRMaterial("dungeonCrystalM",scene);
+  crysMat.albedoColor=new B.Color3(.45,.75,1); crysMat.roughness=.15;
+  crysMat.metallic=0;
+  crysMat.emissiveColor=new B.Color3(.22,.5,.85);
+  crysMat.environmentIntensity=1.2;
+  [[-12.5,-95],[12.5,-99],[-12.5,-111],[12.5,-121],[-8,-129],[8,-129]
+  ].forEach(function(p,i){
+    var cr=B.MeshBuilder.CreateCylinder("dungeonCrystal",
+      {diameterTop:0,diameterBottom:.85,height:2.1,tessellation:6},scene);
+    cr.position.set(D.x+p[0],.95,p[1]);
+    cr.rotation.set((i%3-1)*.22,i*1.1,(i%2? .18:-.18));
+    cr.material=crysMat; cr.isPickable=false; cr.parent=grp;
   });
   ASTRA.refreshDungeon(G);
   grp.setEnabled(false);

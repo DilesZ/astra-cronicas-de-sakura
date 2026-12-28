@@ -33,15 +33,23 @@ function detectTier(){
   return cores>=8?"D2":"D1";
 }
 var TIER_CFG={
-  M0:{renderScale:.58,shadow:512, grass:350, flowers:90, petals:90, density:.45,bloom:false,dof:false,ssr:false,pointLights:0,csm:false},
-  M1:{renderScale:.78,shadow:1024,grass:1100,flowers:260,petals:170,density:.75,bloom:true, dof:false,ssr:false,pointLights:2,csm:false},
-  M2:{renderScale:1.0,shadow:2048,grass:2600,flowers:520,petals:260,density:1.0, bloom:true, dof:true, ssr:true, pointLights:4,csm:false},
-  D0:{renderScale:.7, shadow:1024,grass:900, flowers:220,petals:150,density:.7, bloom:true, dof:false,ssr:false,pointLights:2,csm:false},
-  D1:{renderScale:1.0,shadow:2048,grass:2400,flowers:480,petals:240,density:1.0, bloom:true, dof:false,ssr:false,pointLights:4,csm:false},
-  D2:{renderScale:1.25,shadow:2048,grass:4200,flowers:800,petals:320,density:1.25,bloom:true, dof:true, ssr:true, pointLights:4,csm:true}
+  M0:{renderScale:.58,shadow:512, grass:1600,flowers:260,petals:90, density:.45,bloom:false,dof:false,ssr:false,ssao:false,pointLights:0,csm:false},
+  M1:{renderScale:.78,shadow:1024,grass:6800,flowers:900,petals:190,density:.75,bloom:true, dof:false,ssr:false,ssao:false,pointLights:2,csm:false},
+  M2:{renderScale:1.0,shadow:2048,grass:9000,flowers:1200,petals:280,density:1.0, bloom:true, dof:true, ssr:true, ssao:true, pointLights:4,csm:true},
+  D0:{renderScale:.7, shadow:1024,grass:2400,flowers:420,petals:160,density:.7, bloom:true, dof:false,ssr:false,ssao:false,pointLights:2,csm:false},
+  D1:{renderScale:1.0,shadow:2048,grass:5200,flowers:840,petals:260,density:1.0, bloom:true, dof:false,ssr:false,ssao:false,pointLights:4,csm:false},
+  D2:{renderScale:1.25,shadow:2048,grass:9000,flowers:1300,petals:340,density:1.25,bloom:true, dof:true, ssr:true, ssao:true, pointLights:4,csm:true}
 };
 
 (async function(){
+  /* salto AAA: modulo grafico cargado dinamicamente (sin tocar index) */
+  for(var _mi=0;_mi<2;_mi++){
+    var _mf=_mi?"js/aaa.js":"js/salto.js";
+    try{ await new Promise(function(res,rej){
+      var sc=document.createElement("script"); sc.src=_mf;
+      sc.onload=res; sc.onerror=rej; document.head.appendChild(sc); }); }
+    catch(e){ errors.push(_mf+": "+e.message); }
+  }
   var canvas=$("c");
   var engine=null, engineKind="WebGL2", gpuNote="";
   var wantGPU=params.get("gpu")!=="webgl";
@@ -124,14 +132,21 @@ var TIER_CFG={
   G.assetsBase = params.get("assetsBase") || "..";
   if(G.repoAssets){
     G.texURI={};
-    var texNames=["hdri-valle.jpg","tex-hierba.jpg","pbr-adoquin-color.jpg",
-      "pbr-adoquin-normalgl.jpg","pbr-adoquin-roughness.jpg"];
-    for(var ti=0;ti<texNames.length;ti++){
+    var texNames=["hdri-valle.jpg","hdri-aldea.jpg","hdri-lago.jpg","hdri-templo.jpg",
+      "tex-hierba.jpg","tex-madera.jpg","tex-muro.jpg","tex-acantilado.jpg","tex-adoquin.jpg",
+      "pbr-adoquin-color.jpg","pbr-adoquin-normalgl.jpg","pbr-adoquin-roughness.jpg",
+      "pbr-adoquin-ambientocclusion.jpg",
+      "pbr-roca-color.jpg","pbr-roca-normalgl.jpg","pbr-roca-roughness.jpg",
+      "pbr-roca-ambientocclusion.jpg",
+      "pbr-tablones-color.jpg","pbr-tablones-normalgl.jpg","pbr-tablones-roughness.jpg",
+      "pbr-tablones-ambientocclusion.jpg",
+      "pbr-teja-normalgl.jpg","pbr-teja-roughness.jpg"];
+    await Promise.all(texNames.map(async function(name){
       try{
-        var tb=await ASTRA.fetchB64(G,["assets/mundo/"+texNames[ti]+".b64"]);
-        G.texURI[texNames[ti]]="data:image/jpeg;base64,"+tb;
-      }catch(e){ errors.push("textura repo "+texNames[ti]+": "+e.message); }
-    }
+        var tb=await ASTRA.fetchB64(G,["assets/mundo/"+name+".b64"]);
+        G.texURI[name]="data:image/jpeg;base64,"+tb;
+      }catch(e){ errors.push("textura repo "+name+": "+e.message); }
+    }));
   }
   /* postproceso: bloom + FXAA + ACES (+DOF/SSR solo tiers altos) */
   ASTRA.buildEnvironment(G);
@@ -140,18 +155,35 @@ var TIER_CFG={
   try{
     pipe=new BABYLON.DefaultRenderingPipeline("default",true,scene,[camera]);
     pipe.bloomEnabled=cfg.bloom; pipe.bloomThreshold=.72;
-    pipe.bloomWeight=.34; pipe.bloomKernel=48; pipe.bloomScale=.6;
+    pipe.bloomWeight=.38; pipe.bloomKernel=64; pipe.bloomScale=.6;
     pipe.fxaaEnabled=true;
+    pipe.samples=(tier==="M2"||tier[0]==="D")?4:1;
     var ipc=scene.imageProcessingConfiguration;
     ipc.toneMappingEnabled=true;
     ipc.toneMappingType=BABYLON.ImageProcessingConfiguration.TONEMAPPING_ACES;
-    ipc.exposure=1.13; ipc.contrast=1.06;
-    ipc.vignetteEnabled=true; ipc.vignetteWeight=1.5; ipc.vignetteStretch=.4;
-    if(cfg.dof){
-      pipe.depthOfFieldEnabled=true;
-      pipe.depthOfField.focusDistance=14000;
-      pipe.depthOfField.focalLength=55; pipe.depthOfField.fStop=5.6;
+    ipc.exposure=1.08; ipc.contrast=1.10;
+    ipc.colorCurvesEnabled=true;
+    if(ipc.colorCurves){
+      ipc.colorCurves.globalSaturation=18;
+      ipc.colorCurves.globalHue=8;
+      ipc.colorCurves.shadowsSaturation=12;
+      ipc.colorCurves.highlightsSaturation=-6;
     }
+    ipc.vignetteEnabled=true; ipc.vignetteWeight=1.35; ipc.vignetteStretch=.4;
+    ipc.vignetteColor=new BABYLON.Color4(.05,.03,.10,0);
+    if(pipe.grainEnabled!==undefined&&cfg.ssao){
+      pipe.grainEnabled=true; pipe.grainIntensity=.8;
+      pipe.grainAnimated=true;
+    }
+    if(pipe.chromaticAberrationEnabled!==undefined){
+      pipe.chromaticAberrationEnabled=false;
+      pipe.chromaticAberration.aberrationAmount=0;
+      pipe.chromaticAberration.radialIntensity=.6;
+    }
+    /* DOF solo de evento (intros/finish) salvo tiers altos */
+    pipe.depthOfFieldEnabled=!!cfg.dof;
+    pipe.depthOfField.focusDistance=9000;
+    pipe.depthOfField.focalLength=55; pipe.depthOfField.fStop=4.2;
     if(cfg.ssr&&BABYLON.SSRRenderingPipeline){
       ssrPipe=new BABYLON.SSRRenderingPipeline("ssr",scene,[camera]);
       ssrPipe.thickness=.6; ssrPipe.strength=.55; ssrPipe.reflectionSpecularFalloffExponent=2;
@@ -159,7 +191,22 @@ var TIER_CFG={
     }
   }catch(e){ errors.push("post: "+e.message); }
   G.pipe=pipe; G.ssrPipe=ssrPipe;
-  G.postNote=(cfg.bloom?"bloom+ACES":"ACES sin bloom")+(cfg.dof?"+DOF":"")+(ssrPipe?"+SSR":"");
+  /* SSAO solo M2/D2; motion blur solo de evento (dash/Trigger/finish) */
+  G.ssaoPipe=null; G.motionBlur=null;
+  try{
+    if(cfg.ssao&&BABYLON.SSAO2RenderingPipeline){
+      G.ssaoPipe=new BABYLON.SSAO2RenderingPipeline("ssao",scene,
+        {ssaoRatio:.5,blurRatio:1},[camera]);
+      G.ssaoPipe.radius=1.6; G.ssaoPipe.totalStrength=.85;
+      G.ssaoPipe.base=.12; G.ssaoPipe.maxZ=60;
+    }
+    if(cfg.ssao&&BABYLON.MotionBlurPostProcess){
+      G.motionBlur=new BABYLON.MotionBlurPostProcess("mb",scene,1,camera);
+      G.motionBlur.motionStrength=0; G.motionBlur.motionBlurSamples=12;
+      G.motionBlur.isObjectBased=false;
+    }
+  }catch(e){ errors.push("post2: "+e.message); }
+  G.postNote=(cfg.bloom?"bloom+ACES":"ACES sin bloom")+(cfg.dof?"+DOF":"")+(ssrPipe?"+SSR":"")+(G.ssaoPipe?"+SSAO":"");
 
   /* carga por zonas: valle jugable primero, resto en streaming */
   async function loadZone(zone,base,span){
@@ -182,6 +229,7 @@ var TIER_CFG={
     var body=BABYLON.MeshBuilder.CreateCapsule("proxy",{height:1.7,radius:.32},scene);
     body.position.y=.9; body.parent=G.playerNode; }
   await loadZone(ASTRA.ZONES[0],.16,.30);
+  try{ ASTRA.gfxBuildStaticBlobs(G); }catch(e){}
   progress(.48,"poblando el valle…");
   await ASTRA.spawnEnemies(G,function(f,stage){ progress(.48+f*.14,stage); });
   /* Kitsu, el zorro compañero */
@@ -242,6 +290,8 @@ var TIER_CFG={
         }catch(e){ errors.push("npc "+d[0]+": "+e.message); }
       }
       await ASTRA.initBosses(G);
+      if(ASTRA.loadAAA)await ASTRA.loadAAA(G);
+      try{ ASTRA.gfxBuildStaticBlobs(G); }catch(e){}
       G.zonesReady=true; window.__ASTRA.zonesReady=true;
       ASTRA.toast(G,"🏮 Aldea, lago, templo y mazmorra cargados");
     }catch(e){ errors.push("streaming: "+e.message); }
@@ -762,6 +812,21 @@ var TIER_CFG={
         camera.position.y+=(Math.random()-.5)*G.shake*.7;
       }
     }
+    if(ASTRA.saltoCamera)ASTRA.saltoCamera(G,dt,rawDt);
+    /* evento visual: FOV kick + aberración + motion blur en dash/Trigger */
+    var evT=(s.dashT>0?.9:0)+(s.triggerT>0?.45:0)+(s.slowmo>0?.7:0);
+    camera.fov+=((.95+evT*.07)-camera.fov)*Math.min(1,rawDt*9);
+    if(pipe&&pipe.chromaticAberration){
+      pipe.chromaticAberrationEnabled=evT>0&&G.watchdogStage===0;
+      pipe.chromaticAberration.aberrationAmount=evT*14;
+    }
+    if(G.motionBlur){
+      var mbOn=(s.dashT>0||s.slowmo>0)&&G.watchdogStage===0;
+      if(G.motionBlur.enabled!==undefined)G.motionBlur.enabled=mbOn;
+      G.motionBlur.motionStrength=mbOn?.55:0;
+    }
+    if(pipe&&cfg.dof)
+      pipe.depthOfFieldEnabled=(!!G.cine||cfg.dof)&&G.watchdogStage===0;
     /* watchdog FPS: baja post → sombras/densidad → resolución */
     fpsEma=fpsEma*.96+engine.getFps()*.04;
     if(G.forceLowFps||params.get("fpsForce"))fpsEma=10;
@@ -770,9 +835,14 @@ var TIER_CFG={
       if(fpsEma<24&&G.watchdogStage<3){
         G.watchdogStage++;
         if(G.watchdogStage===1){
-          if(pipe){ pipe.bloomEnabled=false; pipe.depthOfFieldEnabled=false; }
+          if(pipe){ pipe.bloomEnabled=false; pipe.depthOfFieldEnabled=false;
+            if(pipe.grainEnabled!==undefined)pipe.grainEnabled=false;
+            if(pipe.chromaticAberrationEnabled!==undefined)
+              pipe.chromaticAberrationEnabled=false; }
           if(ssrPipe){ ssrPipe.dispose(); ssrPipe=null; G.ssrPipe=null; }
-          G.postNote="watchdog: sin bloom/DOF/SSR";
+          if(G.ssaoPipe){ G.ssaoPipe.dispose(); G.ssaoPipe=null; }
+          if(G.motionBlur){ G.motionBlur.dispose(); G.motionBlur=null; }
+          G.postNote="watchdog: sin bloom/DOF/SSR/SSAO";
         }else if(G.watchdogStage===2){
           if(G.sun) G.sun.shadowEnabled=false;
           if(G.petals) G.petals.emitRate*=.35;

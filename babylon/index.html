@@ -187,7 +187,7 @@
     }catch(e){ ok=false; }
     if(!ok) await load("lib/babylon.js");
     await load("lib/babylonjs.loaders.min.js");
-    var mods=["js/save.js","js/systems.js","js/input.js","js/world.js","js/actors.js","js/combat.js","js/ambience.js","js/bosses.js","js/main.js"];
+    var mods=["js/save.js","js/systems.js","js/input.js","js/world.js","js/actors.js","js/combat.js","js/ambience.js","js/graficos.js","js/bosses.js","js/main.js"];
     for(var j=0;j<mods.length;j++) await load(mods[j]);
   }
   boot().catch(function(e){

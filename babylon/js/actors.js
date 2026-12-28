@@ -41,12 +41,17 @@ ASTRA.loadZeta = async function(G){
   var tpl=await ASTRA.loadTemplate(G,"zeta.vrm",1.78);
   tpl.wrap.parent=G.playerNode; tpl.wrap.setEnabled(true);
   tpl.wrap.rotation.y=Math.PI; /* VRM mira -Z local */
-  tpl.meshes.forEach(function(m){
-    /* pelo VRM = cientos de primitivas: jamás casters (shadow calls) */
-    if(G.shadow&&m.getTotalVertices&&m.getTotalVertices()>0&&
-       m.name.indexOf("Hair")!==0) G.shadow.addShadowCaster(m);
-  });
+  /* solo las piezas grandes de Zeta proyectan (el pelo jamás: calls) */
+  if(G.shadow){
+    tpl.meshes.filter(function(m){
+      return m.getTotalVertices&&m.getTotalVertices()>400&&
+        m.name.indexOf("Hair")!==0;
+    }).sort(function(a,b){
+      return b.getTotalVertices()-a.getTotalVertices();
+    }).slice(0,8).forEach(function(m){ G.shadow.addShadowCaster(m); });
+  }
   var rig=ASTRA.collectBones(tpl.skeletons);
+  try{ ASTRA.gfxPolishActor(G,tpl.meshes,1); }catch(e){}
   /* zanpakuto procedural: hoja, guarda, mango, borla */
   var kat=new B.TransformNode("zanpakuto",G.scene); kat.parent=G.playerNode;
   var bladeM=new B.PBRMaterial("bladeM",G.scene);
@@ -57,7 +62,7 @@ ASTRA.loadZeta = async function(G){
   var edge=B.MeshBuilder.CreateBox("edge",{width:.010,height:.98,depth:.018},G.scene);
   edge.position.set(.028,.62,0);
   var edgeM=new B.StandardMaterial("edgeM",G.scene);
-  edgeM.emissiveColor=new B.Color3(.45,.85,1); edgeM.disableLighting=true;
+  edgeM.emissiveColor=new B.Color3(.75,1.5,1.9); edgeM.disableLighting=true;
   edge.material=edgeM; edge.parent=kat;
   var guard=B.MeshBuilder.CreateCylinder("guard",{diameter:.17,height:.025,tessellation:18},G.scene);
   guard.position.y=.12;
@@ -223,7 +228,7 @@ ASTRA.updateZetaVisual = function(G,dt,t){
       z.katana.rotation.set(1.02+Math.sin(t*1.9)*.05,0,-.55);
     }
     z.edgeM.emissiveColor = s.triggerT>0
-      ? new BABYLON.Color3(1,.42,.66) : new BABYLON.Color3(.45,.85,1);
+      ? new BABYLON.Color3(2.1,.8,1.3) : new BABYLON.Color3(.75,1.5,1.9);
   }else{
     z.katana.setEnabled(false);
     z.gauntletL.setEnabled(true); z.gauntletR.setEnabled(true);
@@ -255,10 +260,16 @@ ASTRA.updateZetaVisual = function(G,dt,t){
     z.tailSegs[i].lookAt(prev);
     prev=p;
   }
-  /* aura trigger */
+  /* aura trigger + pétalos en espiral */
+  if(s.triggerT>0&&ASTRA.gfxImpact&&Math.random()<.55)
+    ASTRA.gfxImpact(G,new BABYLON.Vector3(
+      s.pos.x+(Math.random()-.5)*1.6,s.pos.y+.4+Math.random()*1.4,
+      s.pos.z+(Math.random()-.5)*1.6),
+      new BABYLON.Color3(1,.45,.68),3,.55);
   var targetAlpha=s.triggerT>0?.20+Math.sin(t*9)*.06:0;
   z.auraM.alpha+=(targetAlpha-z.auraM.alpha)*Math.min(1,dt*7);
   var sc=1+Math.sin(t*7)*.06; z.aura.scaling.setAll(sc);
+  if(ASTRA.saltoActor)ASTRA.saltoActor(G,dt,t);
 };
 /* --- actor glTF con animaciones propias (enemigo/NPC/Kitsu) --- */
 ASTRA.loadActor = async function(G,file,height){
@@ -266,6 +277,7 @@ ASTRA.loadActor = async function(G,file,height){
   var node=new BABYLON.TransformNode("actor_"+file,G.scene);
   tpl.wrap.parent=node; tpl.wrap.setEnabled(true);
   var anims={}; /* actores sin caster: la sombra la ponen casas/árboles/Zeta (calls) */
+  try{ ASTRA.gfxPolishActor(G,tpl.meshes,.55); }catch(e){}
   tpl.anims.forEach(function(a){ anims[a.name.toLowerCase()]=a;
     a.enableBlending=true; a.blendingSpeed=.12; });
   var current=null;
@@ -289,6 +301,7 @@ ASTRA.loadKaede = async function(G,x,z,ry){
   node.position.set(x,ASTRA.groundHeight(x,z),z); node.rotation.y=ry;
   tpl.wrap.parent=node; tpl.wrap.setEnabled(true); tpl.wrap.rotation.y=Math.PI;
   var rig=ASTRA.collectBones(tpl.skeletons);
+  try{ ASTRA.gfxPolishActor(G,tpl.meshes,.85); }catch(e){}
   return {node:node,rig:rig,tpl:tpl};
 };
 ASTRA.updateKaede = function(G,dt,t){

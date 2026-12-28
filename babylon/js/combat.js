@@ -75,22 +75,35 @@ ASTRA.dmgNumber = function(G,worldPos,text,color,big){
 };
 ASTRA.slashFx = function(G,kind){
   var B=BABYLON, s=G.state;
-  var color = s.triggerT>0 ? new B.Color3(1,.42,.66)
-    : (s.weapon==="puno" ? new B.Color3(1,.62,.30) : new B.Color3(.40,.85,1));
-  for(var i=0;i<2;i++){
+  var color = s.triggerT>0 ? new B.Color3(2.2,.85,1.35)
+    : (s.weapon==="puno" ? new B.Color3(2.2,1.25,.55)
+                         : new B.Color3(.75,1.7,2.3));
+  var big=kind==="remate"||kind==="lanzador"||kind==="cargado"||kind==="contra";
+  for(var i=0;i<3;i++){
     var m=B.MeshBuilder.CreateTorus("slash",
-      {diameter:(kind==="remate"?4.2:3.1)-i*.5,thickness:.09-i*.03,
-       tessellation:36,arc:.62},G.scene);
+      {diameter:(big?4.3:3.2)-i*.5,thickness:.085-i*.022,
+       tessellation:40,arc:.66},G.scene);
     var mat=new B.StandardMaterial("slashM",G.scene);
-    mat.emissiveColor=i?new B.Color3(1,1,1):color;
-    mat.disableLighting=true; mat.alpha=.95;
+    mat.emissiveColor=i===1?new B.Color3(1.7,1.85,2.0):color;
+    mat.disableLighting=true; mat.alpha=.82;
+    mat.transparencyMode=B.Material.MATERIAL_ALPHABLEND;
+    mat.alphaMode=B.Engine.ALPHA_ADD;
+    mat.backFaceCulling=false;
     m.material=mat; m.isPickable=false;
-    m.position.set(s.pos.x+Math.sin(s.heading)*1.1,s.pos.y+1.25,
-                   s.pos.z+Math.cos(s.heading)*1.1);
-    m.rotation.y=s.heading; m.rotation.z=(s.comboStep%2?-.5:2.2);
+    m.position.set(s.pos.x+Math.sin(s.heading)*1.15,s.pos.y+1.25,
+                   s.pos.z+Math.cos(s.heading)*1.15);
+    m.rotation.y=s.heading; m.rotation.z=(s.comboStep%2?-.5:2.2)+i*.16;
     if(kind==="lanzador") m.rotation.x=.7;
-    G.fx.push({mesh:m,t:0,dur:.30,spin:(s.comboStep%2?1:-1)*7});
+    G.fx.push({mesh:m,t:0,dur:.32,spin:(s.comboStep%2?1:-1)*7.5});
   }
+  /* estela de partículas en la hoja */
+  if(ASTRA.gfxImpact)
+    ASTRA.gfxImpact(G,new B.Vector3(
+      s.pos.x+Math.sin(s.heading)*1.6,s.pos.y+1.3,
+      s.pos.z+Math.cos(s.heading)*1.6),
+      s.triggerT>0?new B.Color3(1,.45,.68):new B.Color3(.5,.85,1),
+      big?18:10,big?1.15:.8);
+  if(ASTRA.saltoSlash)ASTRA.saltoSlash(G,kind);
 };
 ASTRA.spawnOrbs = function(G,x,y,z,n){
   var B=BABYLON;
@@ -137,6 +150,12 @@ ASTRA.hurtEnemy = function(G,e,dmg,kind){
   if(ASTRA.sfx)ASTRA.sfx(G,crit?"crit":"hit");
   dmg=Math.round(dmg);
   e.hp-=dmg; e.flash=.14; e.aggro=true;
+  if(ASTRA.gfxImpact)
+    ASTRA.gfxImpact(G,e.actor.node.position.add(
+      new BABYLON.Vector3(0,1.1,0)),
+      crit?new BABYLON.Color3(1,.8,.3):new BABYLON.Color3(1,.62,.4),
+      crit?26:15,crit?1.35:1);
+  if(ASTRA.saltoHit)ASTRA.saltoHit(G,e,crit,kind);
   e.stun=Math.max(e.stun,kind==="remate"?.55:.22);
   var p=e.actor.node.position;
   ASTRA.dmgNumber(G,new BABYLON.Vector3(p.x,p.y+e.def.h+.5,p.z),
@@ -213,6 +232,8 @@ ASTRA.damagePlayer = function(G,dmg,fromPos){
   if(ASTRA.sfx)ASTRA.sfx(G,"hurt");
   dmg=Math.round(dmg);
   s.hp-=dmg; s.hurtT=.4; s.iframes=.7;
+  if(ASTRA.saltoShake&&fromPos)ASTRA.saltoShake(G,
+    s.pos.x-fromPos.x,s.pos.z-fromPos.z,.45);
   s.combo=0; s.stylePts*=.55;
   ASTRA.dmgNumber(G,new BABYLON.Vector3(s.pos.x,s.pos.y+2.1,s.pos.z),
     "-"+dmg,"#fca5a5",true);

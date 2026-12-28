@@ -11,8 +11,8 @@ function mixColor(B,c1,c2,t){
 /* claves del día: t 0..1 → sol, cielo, niebla, ambiente */
 ASTRA.DAY_KEYS = [
   {t:0.00,sun:.25,sunC:"#ffb37a",sky:"#7a86c8",fog:"#8d9cc9",hemi:.30,label:"amanecer"},
-  {t:0.08,sun:3.0,sunC:"#ffedd0",sky:"#9fd0f5",fog:"#cfe3f5",hemi:.50,label:"mañana"},
-  {t:0.42,sun:3.2,sunC:"#fff3da",sky:"#8fc7f2",fog:"#cfe3f5",hemi:.52,label:"mediodía"},
+  {t:0.08,sun:3.0,sunC:"#ffedd0",sky:"#9fd0f5",fog:"#aecfee",hemi:.50,label:"mañana"},
+  {t:0.42,sun:3.2,sunC:"#fff3da",sky:"#8fc7f2",fog:"#a8cdea",hemi:.52,label:"mediodía"},
   {t:0.62,sun:2.2,sunC:"#ffd9a0",sky:"#a8c8ec",fog:"#d8d9ec",hemi:.44,label:"tarde"},
   {t:0.74,sun:1.1,sunC:"#ff9a5c",sky:"#e8909a",fog:"#e8b4a8",hemi:.34,label:"atardecer"},
   {t:0.82,sun:.22,sunC:"#8fa8ff",sky:"#2c3a6e",fog:"#3a4670",hemi:.20,label:"anochecer"},
@@ -75,36 +75,96 @@ ASTRA.applyDay = function(G,dt){
   var zone=ASTRA.zoneOf(G);
   var inDungeon=zone==="mazmorra";
   var sunI=lerp(a.sun,b.sun,f);
+  var sunDir=null;
   if(G.sun){
-    G.sun.intensity=inDungeon?.55:sunI;
+    G.sun.intensity=inDungeon?.35:sunI;
     G.sun.diffuse=mixColor(B,B.Color3.FromHexString(a.sunC),
       B.Color3.FromHexString(b.sunC),f);
     var ang=ph.t*Math.PI*2-Math.PI/2;
-    G.sun.direction=new B.Vector3(Math.cos(ang)*.8,-Math.max(.25,Math.sin(ang)+.55),-.35)
-      .normalize();
+    sunDir=new B.Vector3(Math.cos(ang)*.8,
+      -Math.max(.22,Math.sin(ang)+.55),-.35).normalize();
+    G.sun.direction=sunDir;
+    /* la caja de sombras sigue al jugador: sombras en todas las zonas */
+    var p=G.state.pos;
+    G.sun.position.set(p.x-sunDir.x*75,Math.max(18,-sunDir.y*75),
+      p.z-sunDir.z*75);
   }
-  if(G.hemi)G.hemi.intensity=inDungeon?.62:lerp(a.hemi,b.hemi,f);
+  if(G.hemi){
+    G.hemi.intensity=inDungeon?.5:lerp(a.hemi,b.hemi,f)*.92;
+    G.hemi.diffuse=mixColor(B,B.Color3.FromHexString(a.sky),
+      B.Color3.FromHexString(b.sky),f).scale(1.05);
+    G.hemi.groundColor=new B.Color3(.42,.36,.26)
+      .scale(inDungeon?.5:Math.max(.25,Math.min(1,sunI/3)));
+  }
   var sky=mixColor(B,B.Color3.FromHexString(a.sky),B.Color3.FromHexString(b.sky),f);
   var fog=mixColor(B,B.Color3.FromHexString(a.fog),B.Color3.FromHexString(b.fog),f);
   if(inDungeon){ sky=new B.Color3(.05,.05,.09); fog=new B.Color3(.07,.07,.11); }
   scene.clearColor=new B.Color4(sky.r,sky.g,sky.b,1);
   scene.fogColor=fog;
   /* niebla: base + lago + clima */
-  var density=.0048;
-  if(zone==="lago")density=.0085;
-  if(zone==="mazmorra")density=.010;
+  var density=.0042;
+  if(zone==="lago")density=.0078;
+  if(zone==="templo")density=.0058;
+  if(zone==="mazmorra")density=.009;
   if(G.weather&&G.weather.kind==="niebla")density*=1.9;
   if(G.weather&&G.weather.kind==="lluvia")density*=1.35;
   scene.fogDensity+=(density-scene.fogDensity)*Math.min(1,dt*1.5+.02);
-  scene.environmentIntensity=inDungeon?.18:lerp(.25,.58,Math.min(1,sunI/3));
+  /* IBL por zona + intensidad según hora */
+  var envZone=inDungeon?"templo":zone;
+  if(G.envTex&&G.envTex[envZone]&&G.envZone!==envZone){
+    scene.environmentTexture=G.envTex[envZone];
+    G.envZone=envZone;
+  }
+  scene.environmentIntensity=inDungeon?.22:
+    lerp(.28,.72,Math.min(1,sunI/3.1));
   G.dayLabel=inDungeon?"templo subterráneo":(ph.f<.5?a.label:b.label);
   G.isNight=ph.t>.80||ph.t<.03;
+  var nightF=inDungeon?0:Math.max(0,Math.min(1,(1.1-sunI)/1.1));
   if(G.moon){
     G.moonMat.alpha=G.isNight&&!inDungeon?1:0;
     G.moon.setEnabled(G.isNight&&!inDungeon);
   }
-  /* faroles brillan de noche */
-  if(G.glowMat)G.glowMat.alpha=G.isNight||inDungeon?.98:.55;
+  /* cielo shader: colores, sol, nubes, noche */
+  if(G.skyMat&&sunDir){
+    var top=mixColor(B,sky,new B.Color3(.10,.32,.72),
+      inDungeon?0:Math.max(.15,Math.min(.62,sunI/4.5)));
+    G.skyMat.setColor3("uTop",inDungeon?new B.Color3(.02,.02,.05):top);
+    G.skyMat.setColor3("uHorizon",fog);
+    G.skyMat.setColor3("uBottom",fog.clone().scale(.62));
+    G.skyMat.setVector3("uSunDir",sunDir.clone().scale(-1));
+    G.skyMat.setColor3("uSunColor",
+      mixColor(B,B.Color3.FromHexString(a.sunC),
+        B.Color3.FromHexString(b.sunC),f)
+        .scale(inDungeon?0:Math.max(.12,Math.min(1.15,sunI/2.6))));
+    G.skyMat.setFloat("uNight",nightF);
+    G.skyMat.setFloat("uCloud",G.weather&&G.weather.kind==="lluvia"?.95:
+      G.weather&&G.weather.kind==="niebla"?.35:.8);
+  }
+  /* grading por zona/hora: exposición, contraste, saturación */
+  var ipc=scene.imageProcessingConfiguration;
+  var zoneGrade={valle:[1.10,1.10,20],aldea:[1.07,1.12,24],
+    lago:[1.04,1.08,16],templo:[1.02,1.14,12],
+    mazmorra:[1.16,1.18,6]}[zone]||[1.08,1.10,18];
+  var dayF=inDungeon?1:Math.max(.55,Math.min(1.12,sunI/2.8));
+  ipc.exposure=zoneGrade[0]*(inDungeon?1:lerp(.82,1.05,dayF));
+  ipc.contrast=zoneGrade[1];
+  if(ipc.colorCurves)ipc.colorCurves.globalSaturation=
+    zoneGrade[2]*(inDungeon?.6:1);
+  /* luz para vegetación shader + faroles de noche */
+  G.gfxLight=inDungeon?.55:lerp(.34,1.12,Math.min(1,sunI/3));
+  if(G.glowMat)G.glowMat.alpha=G.isNight||inDungeon?1:.88;
+  if(G.haloMat)G.haloMat.alpha=G.isNight||inDungeon?.30:.10;
+  if(G.pointLights)G.pointLights.forEach(function(pl){
+    pl.intensity=(G.isNight?26:9)*(inDungeon?1.4:1);
+  });
+  if(G.fogPlaneMat)G.fogPlaneMat.alpha=
+    (zone==="lago"?.62:zone==="templo"?.45:.3)+
+    (G.weather&&G.weather.kind==="niebla"?.3:0)+nightF*.12;
+  if(G.rimLight){
+    G.rimLight.intensity=inDungeon?.8:lerp(.55,1.25,Math.min(1,sunI/3));
+    if(sunDir)G.rimLight.direction=new B.Vector3(
+      -sunDir.x*.7,-.3,-sunDir.z*.7-.4).normalize();
+  }
 };
 ASTRA.weatherTick = function(G,dt,t){
   var w=G.weather, zone=ASTRA.zoneOf(G);
@@ -149,6 +209,8 @@ ASTRA.ambienceTick = function(G,dt,t){
   G.sys.dayT=Math.round(G.dayT);
   ASTRA.applyDay(G,dt);
   ASTRA.weatherTick(G,dt,t);
+  if(ASTRA.gfxTick)ASTRA.gfxTick(G,dt,t);
+  if(ASTRA.saltoTick)ASTRA.saltoTick(G,dt,t);
   if(ASTRA.audioTick)ASTRA.audioTick(G,dt);
 };
 
